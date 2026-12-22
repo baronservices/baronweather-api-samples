@@ -46,6 +46,8 @@ button:active { background-color: var(--panel); }
 button:disabled { color: #666; background-color: var(--panel); cursor: default; }
 button[aria-pressed="true"], #edit-palette[aria-expanded="true"], button.main { background-color: var(--ink); border-color: var(--ink); color: #fff; font-weight: 700; }
 button[aria-pressed="true"]:hover, #edit-palette[aria-expanded="true"]:hover, button.main:hover { background-color: #000; }
+button.main:disabled, button[aria-pressed="true"]:disabled { color: #fff; background-color: #6b6b6b; border-color: #6b6b6b; }
+.tabs label:has(:disabled), .segments label:has(:disabled) { opacity: .7; cursor: default; }
 select, button.select {
   appearance: none; padding-right: 30px; text-align: left;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='7' fill='none' stroke='%231a1a1a' stroke-width='2'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
