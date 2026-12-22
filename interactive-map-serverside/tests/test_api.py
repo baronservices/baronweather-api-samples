@@ -11,25 +11,11 @@ from urllib.parse import quote
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import baron
 import main
-
-
-@pytest.fixture
-def client(monkeypatch):
-    """A TestClient with credentials present and the network unavailable."""
-    monkeypatch.setenv("BARON_API_KEY", "demo_key")
-    monkeypatch.setenv("BARON_API_SECRET", "demo_secret")
-    baron.load_credentials()
-    main.tile_cache._items.clear()
-    # The server answers only its own address, so the default host,
-    # "testserver", would get 403.
-    with TestClient(main.app, base_url="http://localhost:8000") as test_client:
-        yield test_client
 
 
 def mock_upstream(handler):

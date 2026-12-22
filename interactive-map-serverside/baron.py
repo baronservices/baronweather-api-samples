@@ -15,6 +15,7 @@ import re
 from base64 import urlsafe_b64encode
 from pathlib import Path
 from time import time
+from urllib.parse import quote
 
 from dotenv import load_dotenv
 
@@ -23,6 +24,9 @@ API_BASE = "https://api.velocityweather.com/v1"
 
 # Legends are published to a public CDN and need no signature at all.
 LEGEND_BASE = "https://static.velocityweather.com/legends"
+
+# The basemap: styles, map data, imagery tiles, and fonts.
+BASEMAP_BASE = "https://cdnmaps.velocityweather.com"
 
 # Module-scope credentials, populated by load_credentials().
 _key: str | None = None
@@ -97,8 +101,7 @@ WMS_MAX_DIMENSION = 3000
 # interpolated straight into the signed upstream URL. Anything else is
 # rejected before signing: a "?" truncates that URL, a "#" swallows the
 # tile path, and dot segments walk it to a different resource under our
-# key. This is the only caller-controlled value that reaches the URL, so
-# it is the only one that needs the check.
+# key.
 INSTANCE_TIME = re.compile(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
 
 
@@ -193,3 +196,33 @@ def legend_url(product: str, config: str) -> str:
     entries, so its positions do not match the pixel values.
     """
     return f"{LEGEND_BASE}/{product}/{config}/geotiff_legend.json"
+
+
+def point_url(product: str, config: str, time: str) -> str:
+    """URL for the data value at one place. Send lat and lon as parameters.
+
+    This endpoint needs a real instance time. It has no "latest".
+    """
+    return f"{API_BASE}/{_key}/point/{product}/{config}/{time}.json"
+
+
+# The caller controls the whole basemap path, so allow only plain names in
+# the four known folders. This refuses "?", "#", "%", "\\", and a host name.
+BASEMAP_PATH = re.compile(r"\A(styles|data|tiles|fonts)(/[A-Za-z0-9_ @.,+-]+)+\Z")
+
+
+def basemap_url(path: str) -> str | None:
+    """URL for one basemap file, or None when the path is not allowed."""
+    if not BASEMAP_PATH.match(path) or {".", ".."} & set(path.split("/")):
+        return None
+    return f"{BASEMAP_BASE}/{quote(path, safe='/@,')}"
+
+
+def basemap_headers() -> dict[str, str]:
+    """The basemap host takes the same signature, but in request headers."""
+    signed = signed_params()
+    return {
+        "X-VW-key": _key,
+        "X-VW-sig": signed["sig"],
+        "X-VW-ts": str(signed["ts"]),
+    }

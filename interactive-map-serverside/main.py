@@ -186,14 +186,16 @@ AUTH_FAILURE_MESSAGE = (
 )
 
 
-async def fetch_upstream(client: httpx.AsyncClient, url: str, params: dict):
+async def fetch_upstream(
+    client: httpx.AsyncClient, url: str, params: dict, headers: dict | None = None
+) -> httpx.Response:
     """GET an upstream URL, turning transport failures into HTTP errors.
 
     Timeouts and connection errors become 504 naming the host, so a reader of
     the panel can tell "the network is down" from "Baron said no".
     """
     try:
-        return await client.get(url, params=params)
+        return await client.get(url, params=params, headers=headers)
     except httpx.TimeoutException:
         raise HTTPException(
             status_code=504,
@@ -515,6 +517,68 @@ async def legend(product: str, config: str) -> Response:
         media_type="application/json",
         headers={"Cache-Control": "public, max-age=300", "X-Cache": "MISS"},
     )
+
+
+@app.get("/api/point/{product}/{config}/{time}")
+async def point(
+    product: str,
+    config: str,
+    time: str,
+    lat: float = Query(ge=-90, le=90),
+    lon: float = Query(ge=-180, le=180),
+) -> dict:
+    """The data value at one place. A null value means no data there."""
+    require_credentials()
+    entry = find_product(product, config)
+    if entry is None or not entry["pointQuery"]:
+        raise HTTPException(status_code=404, detail=f"No point query for: {product}")
+    parse_time("time", time)
+
+    response = await fetch_upstream(
+        app.state.client,
+        baron.point_url(product, config, time),
+        {"lat": lat, "lon": lon, **baron.signed_params()},
+    )
+    if response.status_code in (401, 403):
+        raise HTTPException(status_code=502, detail=AUTH_FAILURE_MESSAGE)
+    if response.status_code != 200:
+        log_upstream("point", response, "error status")
+        raise HTTPException(
+            status_code=502,
+            detail=f"Point query failed with {response.status_code}.",
+        )
+    try:
+        body = response.json()
+        return {"value": body.get("value"), "units": body.get("units")}
+    except (ValueError, AttributeError):
+        log_upstream("point", response, "unreadable body")
+        raise HTTPException(status_code=502, detail="The point value was not readable.")
+
+
+@app.get("/basemap/{path:path}")
+async def basemap(path: str) -> Response:
+    """One basemap file: a style, map data, an imagery tile, or a font.
+
+    The browser asks this route, so the key stays on the server.
+    """
+    require_credentials()
+    url = baron.basemap_url(path)
+    if url is None:
+        raise HTTPException(status_code=404, detail="Unknown basemap file.")
+
+    response = await fetch_upstream(
+        app.state.client, url, {}, headers=baron.basemap_headers()
+    )
+    if response.status_code == 200:
+        return Response(
+            content=response.content,
+            media_type=response.headers.get("content-type"),
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+    log_upstream("basemap", response, "error status")
+    # A redirect is not followed: it could take the signature to another host.
+    status = response.status_code if response.status_code >= 400 else 502
+    return Response(status_code=status, headers={"Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------------------
