@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Baron basemap</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+  html, body, #map { height: 100%; margin: 0; }
+  #style { position: absolute; top: 10px; left: 10px; padding: 6px 8px; font-size: 14px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<select id="style" aria-label="Basemap style">
+  <option value="light">Light</option>
+  <option value="dark">Dark</option>
+  <option value="satellite">Satellite</option>
+</select>
+<script>
+  const CDN = 'https://cdnmaps.velocityweather.com/';
+  const styleUrl = (name) => `${CDN}styles/${name}/style.json`;
+  const picker = document.getElementById('style');
+
+  // Arabic and Hebrew labels need this plugin. MapLibre loads it when it first meets one.
+  maplibregl.setRTLTextPlugin('https://cdn.jsdelivr.net/npm/@mapbox/mapbox-gl-rtl-text@0.2.3/mapbox-gl-rtl-text.min.js', true);
+
+  const map = new maplibregl.Map({
+    container: 'map',
+    style: styleUrl(picker.value),
+    center: [-95, 38],
+    zoom: 4,
+    // Send every Baron request (style, tiles, fonts, sprites) through server.js, which signs it.
+    transformRequest: (url) =>
+      url.startsWith(CDN) ? { url: `${location.origin}/basemap/${url.slice(CDN.length)}` } : undefined,
+  });
+  map.addControl(new maplibregl.NavigationControl());
+
+  // The ocean is cut at 180°, and the styles draw that cut as a line. Hide the ocean outline and
+  // the water offset that show it. Coasts still show where land meets water.
+  map.on('style.load', () => {
+    for (const layer of map.getStyle().layers) {
+      if (layer['source-layer'] !== 'water') continue;
+      if (layer.type === 'line' && JSON.stringify(layer.filter ?? '').includes('"ocean"')) map.setLayoutProperty(layer.id, 'visibility', 'none');
+      if (layer.type === 'fill') map.setPaintProperty(layer.id, 'fill-translate', [0, 0]);
+    }
+  });
+
+  // diff: false reloads the whole style, so style.load runs again.
+  picker.addEventListener('change', () => map.setStyle(styleUrl(picker.value), { diff: false }));
+</script>
+</body>
+</html>
