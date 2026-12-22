@@ -11,15 +11,17 @@ readable side by side.
 
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 import baron
+import instances
 from cache import TTLCache
 
 logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
@@ -256,54 +258,96 @@ def image_reply(route: str, response: httpx.Response, headers: dict) -> Response
     return Response(content=response.content, media_type="image/png", headers=headers)
 
 
-@app.get("/api/instance/{product}/{config}")
-async def instance(product: str, config: str) -> dict:
-    """Newest published instance time for a product.
+def parse_time(name: str, value: str) -> datetime:
+    """Read a UTC time from the browser, or raise 400."""
+    try:
+        if not baron.valid_instance_time(value):
+            raise ValueError
+        time = datetime.strptime(value, instances.TIME_FORMAT)
+        if not 2000 <= time.year < 2100:
+            raise ValueError
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{name} must be a UTC time, e.g. 2026-08-11T16:20:38Z.",
+        )
+    return time
 
-    The instance list is ordered newest first, so page_size=1 is the whole
-    query. An empty list is possible and is treated as an error: without a
-    time there is no tile URL to build.
+
+def page_fetcher(product: str, config: str) -> instances.FetchPage:
+    """Return a function that gets one page of instance times from Baron."""
+
+    async def fetch_page(older_than: str | None) -> list[str]:
+        params = {"page_size": instances.PAGE_SIZE, **baron.signed_params()}
+        if older_than:
+            params["older_than"] = older_than
+        response = await fetch_upstream(
+            app.state.client, baron.instance_url(product, config), params
+        )
+        if response.status_code in (401, 403):
+            raise HTTPException(status_code=502, detail=AUTH_FAILURE_MESSAGE)
+        if response.status_code != 200:
+            log_upstream("instance", response, "error status")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Instance lookup failed with {response.status_code}.",
+            )
+        # A 200 is not proof of a usable list. Check each time.
+        try:
+            times = [entry["time"] for entry in response.json()]
+            if not all(baron.valid_instance_time(time) for time in times):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            log_upstream("instance", response, "unreadable body")
+            raise HTTPException(
+                status_code=502,
+                detail=f"{product} returned an unreadable instance list.",
+            )
+        return times
+
+    return fetch_page
+
+
+@app.get("/api/instance/{product}/{config}")
+async def instance(product: str, config: str, at: str | None = None) -> dict:
+    """The newest instance time, or the newest one at or before `at`."""
+    require_credentials()
+    if find_product(product, config) is None:
+        raise HTTPException(status_code=404, detail=f"Unknown product: {product}")
+
+    when = parse_time("at", at) if at is not None else None
+    time = await instances.at_or_before(page_fetcher(product, config), when)
+    if time is None and when is None:
+        raise HTTPException(
+            status_code=502, detail=f"{product} has no published instances."
+        )
+    if time is None:
+        raise HTTPException(status_code=404, detail="No data for this time.")
+    return {"time": time}
+
+
+@app.get("/api/instances/{product}/{config}")
+async def period(
+    product: str, config: str, start: str, hours: int = Query(ge=1, le=12)
+) -> dict:
+    """Every instance time from `start` to `hours` later, oldest first.
+
+    These times are the frames of an animation. The list can be empty.
     """
     require_credentials()
     if find_product(product, config) is None:
         raise HTTPException(status_code=404, detail=f"Unknown product: {product}")
 
-    params = baron.signed_params()
-    params["page_size"] = 1
-
-    response = await fetch_upstream(
-        app.state.client, baron.instance_url(product, config), params
-    )
-
-    if response.status_code in (401, 403):
-        raise HTTPException(status_code=502, detail=AUTH_FAILURE_MESSAGE)
-    if response.status_code != 200:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Instance lookup failed with {response.status_code}.",
-        )
-
-    # A 200 status only means the connection succeeded, not that the body is
-    # the JSON list this route expects. Non-JSON, an object instead of a
-    # list, or a list whose entries lack "time" must all land on the same
-    # 502/504 contract as a transport failure — not escape it as an
-    # unhandled 500.
+    first = parse_time("start", start)
     try:
-        instances = response.json()
-        if not instances:
-            raise HTTPException(
-                status_code=502,
-                detail=f"{product} has no published instances.",
-            )
-        time = instances[0]["time"]
-    except (ValueError, KeyError, TypeError, IndexError):
-        log_upstream("instance", response, "unreadable body")
-        raise HTTPException(
-            status_code=502,
-            detail=f"{product} returned an unreadable instance list.",
+        times = await instances.in_period(
+            page_fetcher(product, config), first, first + timedelta(hours=hours)
         )
-
-    return {"time": time}
+    except instances.PageLimitError:
+        raise HTTPException(
+            status_code=502, detail="This period has too many instances."
+        )
+    return {"times": times}
 
 
 @app.get("/api/tms/{product}/{config}/{time}/{z}/{x}/{y}.png")

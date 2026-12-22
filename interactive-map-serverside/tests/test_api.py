@@ -99,8 +99,8 @@ INSTANCE_PATH = "/api/instance/C39-0x0302-0/Standard-Mercator"
 
 def test_instance_returns_the_newest_time(client):
     def handler(request):
-        # page_size=1 keeps the response to the newest entry.
-        assert request.url.params["page_size"] == "1"
+        assert request.url.params["page_size"] == "100"
+        assert "older_than" not in request.url.params
         assert "ts" in request.url.params and "sig" in request.url.params
         return httpx.Response(
             200,
@@ -692,3 +692,69 @@ def test_grayscale_must_be_0_or_1(client):
     assert client.get(TILE_PATH + "?grayscale=true").status_code == 422
     response = client.get(WMS_PATH, params={**WMS_QUERY, "grayscale": "true"})
     assert response.status_code == 422
+
+
+# --- /api/instance?at= and /api/instances ------------------------------------
+
+PERIOD_PATH = "/api/instances/C39-0x0302-0/Standard-Mercator"
+ONE_INSTANCE = [{"time": "2026-08-11T16:20:00Z", "created": "2026-08-11T16:21:00Z"}]
+
+
+def test_instance_at_a_time_asks_one_second_later(client):
+    def handler(request):
+        assert request.url.params["older_than"] == "2026-08-11T16:20:01Z"
+        return httpx.Response(200, json=ONE_INSTANCE)
+
+    client.app.state.client = mock_upstream(handler)
+    response = client.get(INSTANCE_PATH, params={"at": "2026-08-11T16:20:00Z"})
+    assert response.json() == {"time": "2026-08-11T16:20:00Z"}
+
+
+def test_instance_with_no_data_near_the_time_is_404(client):
+    client.app.state.client = mock_upstream(lambda request: httpx.Response(200, json=[]))
+    response = client.get(INSTANCE_PATH, params={"at": "2026-08-11T16:20:00Z"})
+    assert response.status_code == 404
+    assert response.json()["detail"] == "No data for this time."
+
+
+def test_period_returns_the_times(client):
+    client.app.state.client = mock_upstream(
+        lambda request: httpx.Response(200, json=ONE_INSTANCE))
+    response = client.get(PERIOD_PATH, params={"start": "2026-08-11T16:00:00Z", "hours": 1})
+    assert response.status_code == 200
+    assert response.json() == {"times": ["2026-08-11T16:20:00Z"]}
+
+
+def test_empty_period_is_not_an_error(client):
+    client.app.state.client = mock_upstream(lambda request: httpx.Response(200, json=[]))
+    response = client.get(PERIOD_PATH, params={"start": "2026-08-11T16:00:00Z", "hours": 12})
+    assert response.status_code == 200
+    assert response.json() == {"times": []}
+
+
+@pytest.mark.parametrize("hours", ["0", "13", "x"])
+def test_hours_must_be_1_to_12(client, hours):
+    response = client.get(PERIOD_PATH, params={"start": "2026-08-11T16:00:00Z", "hours": hours})
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("bad", ["yesterday", "2026-02-30T00:00:00Z", "9999-12-31T23:59:59Z"])
+def test_a_bad_time_is_400(client, bad):
+    assert client.get(INSTANCE_PATH, params={"at": bad}).status_code == 400
+    response = client.get(PERIOD_PATH, params={"start": bad, "hours": 1})
+    assert response.status_code == 400
+
+
+def test_period_rejects_an_unknown_product(client):
+    response = client.get("/api/instances/nope/Standard-Mercator",
+                          params={"start": "2026-08-11T16:00:00Z", "hours": 1})
+    assert response.status_code == 404
+
+
+def test_period_over_the_page_limit_is_502(client, monkeypatch):
+    async def too_many(fetch_page, start, end):
+        raise main.instances.PageLimitError
+
+    monkeypatch.setattr(main.instances, "in_period", too_many)
+    response = client.get(PERIOD_PATH, params={"start": "2026-08-11T16:00:00Z", "hours": 1})
+    assert response.status_code == 502
