@@ -1,7 +1,7 @@
 // The palette editor. The user sets a few colors on a gradient bar, and the
 // app calculates the color of each index between them.
 
-import { addRadios, drawStrip, make, selectRadio, spread } from './dom.js';
+import { addRadios, closeButton, drawStrip, make, selectRadio, spread } from './dom.js';
 import {
   addStop, checkImport, dataRange, deletePalette, editableCopy, exactCopy, isSaved,
   moveStop, removeStop, savePalette, tableFor, toHex, valueAt, withoutId,
@@ -12,14 +12,13 @@ const LABEL_WIDTH = 38;
 
 export function createEditor(element, { onChange, onSaved, onDeleted, onClose }) {
   element.innerHTML = `
-    <header><h2>Palette editor</h2><button class="icon" data-id="close" aria-label="Close the editor" title="Close the editor">
-      <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M1 1L11 11M11 1L1 11"/></svg></button></header>
-    <label class="stack">Name <input type="text" data-id="name" maxlength="60"></label>
+    <header><h2>Palette editor</h2><span data-id="close-place"></span></header>
+    <label class="inline">Name <input type="text" data-id="name" maxlength="60"></label>
     <p>Drag a handle to move a color. Click the bar to add one.</p>
     <div data-id="gradient" class="gradient"><div data-id="bar" class="bar"></div><div data-id="handles"></div></div>
     <div id="palette-mode" class="segments" role="radiogroup" aria-label="Blend"></div>
-    <p data-id="approximate" hidden>This smooth copy is approximate.
-      <button data-id="exact">Use the exact steps</button></p>
+    <p data-id="approximate" class="inline" hidden>This copy is approximate.
+      <button data-id="exact">Use exact steps</button></p>
     <section>
       <h3 data-id="selected"></h3>
       <div class="pair">
@@ -42,6 +41,8 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
     </section>`;
   const ui = {};
   for (const part of element.querySelectorAll('[data-id]')) ui[part.dataset.id] = part;
+
+  ui['close-place'].replaceWith(closeButton('Close the editor', onClose));
 
   let palette = null;
   let entries = null;
@@ -102,7 +103,14 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
     while (ui.handles.children.length < stops.length) addHandle(ui.handles.children.length);
 
     const width = ui.gradient.clientWidth || 300;
-    let lastLabel = -Infinity;
+    // Labels that would cover each other: keep the selected one first, then
+    // the ends, then the others.
+    const labels = new Map();
+    const last = stops.length - 1;
+    for (const i of [selected, 0, last, ...stops.keys()]) {
+      const x = (parseFloat(position(stops[i].index)) / 100) * width;
+      if ([...labels.values()].every((other) => Math.abs(other - x) >= LABEL_WIDTH)) labels.set(i, x);
+    }
     stops.forEach(({ index, color }, i) => {
       const handle = ui.handles.children[i];
       handle.style.left = position(index);
@@ -112,11 +120,9 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
       handle.setAttribute('aria-valuemax', i < stops.length - 1 ? stops[i + 1].index - 1 : range.last);
       handle.setAttribute('aria-valuenow', index);
       handle.setAttribute('aria-valuetext', `${describe(index)}, ${color.slice(0, 7)}`);
-      // Hide a label that would cover the label before it.
-      const x = (parseFloat(position(index)) / 100) * width;
-      const fits = x - lastLabel >= LABEL_WIDTH;
-      handle.firstChild.textContent = fits ? valueAt(entries, index)?.number ?? index : '';
-      if (fits) lastLabel = x;
+      const value = valueAt(entries, index);
+      const text = value ? `${value.number}${i === last ? ` ${value.unit}` : ''}` : index;
+      handle.firstChild.textContent = labels.has(i) ? text : '';
     });
   }
 
@@ -130,7 +136,10 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
       event.preventDefault();
       handle.focus();
       handle.setPointerCapture(event.pointerId);
-      handle.onpointermove = (move) => moveHandle(i, indexAt(move.clientX));
+      // Keep the distance between the pointer and the handle.
+      const box = handle.getBoundingClientRect();
+      const offset = event.clientX - (box.left + box.width / 2);
+      handle.onpointermove = (move) => moveHandle(i, indexAt(move.clientX - offset));
       handle.onpointerup = handle.onpointercancel = () => { handle.onpointermove = null; };
     };
     handle.onkeydown = (event) => {
@@ -200,7 +209,10 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
   ui.bar.onclick = (event) => {
     const index = Math.max(range.first, Math.min(range.last, indexAt(event.clientX)));
     // The new color is the present color at that place, so the map stays equal.
-    const color = toHex(tableFor(palette, entries).slice(index * 4, index * 4 + 4));
+    // Before the first color the bar is empty, so use the first color there.
+    const color = index < palette.stops[0].index
+      ? palette.stops[0].color
+      : toHex(tableFor(palette, entries).slice(index * 4, index * 4 + 4));
     const stops = addStop(palette.stops, index, color);
     selected = stops.findIndex((stop) => stop.index === index);
     if (stops === palette.stops) render();
@@ -239,9 +251,12 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
   async function save(wanted) {
     const problem = checkImport(wanted, wanted.product, entries);
     if (problem) throw new Error(problem);
+    const before = entries;
     element.inert = true; // No edits until the server answers.
     const saved = await savePalette(wanted).finally(() => { element.inert = false; });
     onSaved(saved);
+    // The user can close the editor or change the product during the save.
+    if (element.hidden || entries !== before) return '';
     palette = saved;
     edited = false;
     approximate = false;
@@ -290,7 +305,6 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
     change({});
     return 'Imported. Select Save to keep it on the server.';
   });
-  ui.close.onclick = onClose;
 
   return {
     /** Edit a palette. A built-in palette stays as it is: edit a copy. */

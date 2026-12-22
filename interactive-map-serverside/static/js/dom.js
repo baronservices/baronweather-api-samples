@@ -7,6 +7,14 @@ export function make(tag, properties = {}, ...children) {
   return element;
 }
 
+/** A button with a drawn X. */
+export function closeButton(label, onclick) {
+  const button = make('button', { className: 'icon', title: label, onclick });
+  button.setAttribute('aria-label', label);
+  button.innerHTML = '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M1 1L11 11M11 1L1 11"/></svg>';
+  return button;
+}
+
 /** Fill an element with radio buttons. CSS shows them as tabs or segments. */
 export function addRadios(container, options, selected, onChange) {
   container.replaceChildren(...options.map(([value, text]) => {

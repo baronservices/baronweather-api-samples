@@ -1,6 +1,6 @@
 // The legend: a small window on the map that the user can move.
 
-import { drawStrip, make, spread } from './dom.js';
+import { closeButton, drawStrip, make, spread } from './dom.js';
 import { dataRange, valueAt } from './palettes.js';
 import { loadSetting, saveSetting } from './settings.js';
 
@@ -10,15 +10,12 @@ const MARGIN = 20;
 export function createLegend(element, { onClose }) {
   const area = element.parentElement;
   const title = make('h2');
-  const close = make('button', { className: 'icon', title: 'Hide legend', onclick: onClose });
-  close.setAttribute('aria-label', 'Hide legend');
-  close.innerHTML = '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M1 1L11 11M11 1L1 11"/></svg>';
   const handle = make('div', { className: 'handle', tabIndex: 0 }, title);
   handle.setAttribute('role', 'group');
   handle.setAttribute('aria-label', 'Legend position. Use the arrow keys to move it.');
   const strip = make('canvas', { className: 'strip' });
   const labels = make('div', { className: 'labels' });
-  element.append(make('header', {}, handle, close), strip, labels);
+  element.append(make('header', {}, handle, closeButton('Hide legend', onClose)), strip, labels);
 
   let place = loadSetting('legend-position', null); // { left, top } in pixels
 

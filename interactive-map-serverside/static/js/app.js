@@ -51,6 +51,10 @@ let editor;
 let pointQuery;
 let table = null; // The colors on the map now. See palettes.js.
 let styleReady = false;
+let drawSkipped = false; // The style was not ready, so draw when it is.
+let loading = false; // A refresh is not complete.
+let playWanted = false; // Play was pressed before the frames were known.
+let basemapError = '';
 let failureShown = false;
 
 // Each refresh gets a number. If the user changes something during a request,
@@ -58,8 +62,9 @@ let failureShown = false;
 let generation = 0;
 
 function setStatus(text, isError = false) {
-  $('status').textContent = text;
-  $('status').classList.toggle('error', isError);
+  // A basemap error stays until a basemap loads.
+  $('status').textContent = text || basemapError;
+  $('status').classList.toggle('error', isError || (!text && basemapError !== ''));
 }
 
 // --- Get and draw the weather -----------------------------------------------
@@ -85,7 +90,9 @@ async function refresh({ play = false } = {}) {
   state.time = null;
   state.times = [];
   // This can change the height of the map. Do it before the frames load.
-  timeBar.clear(view);
+  playWanted = play;
+  loading = true;
+  timeBar.clear(view, playWanted);
   setStatus('Loading');
 
   try {
@@ -109,25 +116,47 @@ async function refresh({ play = false } = {}) {
       if (!times.length) throw new Error('No data for this time.');
       state.times = times;
     }
+    loading = false;
     setStatus('');
     draw();
-    if (play) animation.play();
   } catch (error) {
-    if (mine === generation) setStatus(error.message, true);
+    if (mine !== generation) return;
+    loading = false;
+    playWanted = false;
+    timeBar.clear(view);
+    setStatus(error.message, true);
   }
 }
 
 /** Draw the present time or times. The map style must be ready. */
 function draw(startIndex = 0) {
   failureShown = false;
-  if (!styleReady) return;
+  drawSkipped = !styleReady;
+  if (drawSkipped) return;
   const { product: { product, config }, grayscale, time, times } = state;
   if (state.view === 'static' && time) {
     showTms(map, { product, config, time, grayscale });
     timeBar.showStatic(time);
   } else if (times.length) {
     animation.load({ product, config, times, grayscale, startIndex });
+    if (playWanted) animation.play();
+    playWanted = false;
   }
+}
+
+/** Draw again, for example in the other version. Keep the frame and playback. */
+function redraw() {
+  playWanted ||= animation.isPlaying();
+  draw(animation.currentIndex());
+}
+
+function pressPlay() {
+  if (state.view === 'static') selectView('animation', { play: true });
+  else if (loading || drawSkipped) {
+    playWanted = !playWanted;
+    timeBar.clear('animation', playWanted);
+  } else if (animation.isPlaying()) animation.pause();
+  else animation.play();
 }
 
 /** Calculate the colors again, and show them. */
@@ -146,6 +175,7 @@ function repaint() {
   repaintPlanned = true;
   requestAnimationFrame(() => {
     repaintPlanned = false;
+    if (!state.entries) return; // A new product is loading.
     updateTable();
     if (state.view === 'static') repaintTms(map);
     else animation.repaint();
@@ -186,6 +216,9 @@ function selectProduct(entry) {
   }
   closeEditor();
   state.product = entry;
+  // The old colors are not for this product. refresh() gets the new ones.
+  state.entries = null;
+  $('palette').disabled = $('edit-palette').disabled = true;
   refresh();
 }
 
@@ -196,15 +229,13 @@ function selectVersion(grayscale) {
   $('editor').classList.toggle('standard', !grayscale);
   if (!state.entries) return;
   updateTable();
-  // Keep the frame and the playback.
-  const playing = animation.isPlaying();
-  draw(animation.currentIndex());
-  if (playing) animation.play();
+  if (!loading) redraw();
 }
 
 function selectView(view, options) {
   if (view === 'static') state.at = animation.currentTime();
   state.view = view;
+  showStart();
   selectRadio($('view'), view);
   $('lapse-field').hidden = view === 'static';
   refresh(options);
@@ -219,9 +250,10 @@ function selectStart(start) {
 }
 
 function showStart() {
-  $('start-time').textContent = state.start ? formatLocal(state.start) : 'Latest';
-  $('latest').hidden = !state.start;
-  calendar.set(state.start ?? new Date().toISOString());
+  // After an animation, Static shows the time of the last frame.
+  const time = (state.view === 'static' ? state.at : null) ?? state.start;
+  $('start-time').textContent = time ? formatLocal(time) : 'Latest';
+  calendar.set(time ?? new Date().toISOString());
 }
 
 function showPalettes() {
@@ -229,9 +261,10 @@ function showPalettes() {
   const group = (label, list) => make('optgroup', { label },
     ...list.map((p) => new Option(p.name, p.id, false, p.id === palette.id)));
   const saved = savedPalettes.filter((p) => p.product === product);
+  $('palette').disabled = $('edit-palette').disabled = false;
   $('palette').replaceChildren(group('Built-in', builtIns(product, entries)));
   if (saved.length) $('palette').append(group('Saved', saved));
-  if (!palette.id) $('palette').prepend(new Option(`${palette.name} (not saved)`, '', true, true));
+  if (!palette.id) $('palette').prepend(new Option(`${palette.name}, unsaved`, '', true, true));
 }
 
 function selectPalette(id) {
@@ -294,11 +327,7 @@ async function start() {
   for (let h = 1; h <= 12; h++) $('lapse').add(new Option(h === 1 ? '1 hour' : `${h} hours`, h));
 
   timeBar = createTimeBar($('timebar'), {
-    onPlay: () => {
-      if (state.view === 'static') selectView('animation', { play: true });
-      else if (animation.isPlaying()) animation.pause();
-      else animation.play();
-    },
+    onPlay: pressPlay,
     onStep: (delta) => animation.step(delta),
     onSeek: (index) => animation.seek(index),
     onSpeed: (fps) => animation.setSpeed(fps),
@@ -334,6 +363,8 @@ async function start() {
     },
     onSaved: (palette) => {
       state.savedPalettes = [...state.savedPalettes.filter((p) => p.id !== palette.id), palette];
+      // The product can change while the server saves.
+      if (palette.product !== state.product.product || !state.entries) return;
       state.palette = beforeEdit = palette;
       showPalettes();
     },
@@ -353,11 +384,17 @@ async function start() {
   // A new style has no weather layer, so add it again.
   map.on('style.load', () => {
     styleReady = true;
-    if (animation.currentTime()) animation.attach();
-    else draw();
+    basemapError = '';
+    if (drawSkipped || state.view === 'static') redraw();
+    else animation.attach();
   });
   map.on('error', ({ error, sourceId }) => {
     console.error('Map error:', error?.message);
+    if (!styleReady) {
+      basemapError = 'The basemap did not load, so the map is empty. Your key must include the basemap.';
+      setStatus('');
+      return;
+    }
     if (failureShown) return;
     failureShown = true;
     setStatus(sourceId === 'weather'

@@ -17,7 +17,8 @@ const WAIT_AFTER_MOVE = 500;
 
 /**
  * `getTable` gives the colors for Grayscale. `onChange` gets
- * { index, times, states, playing, waiting, failed, crossesAntimeridian }.
+ * { index, times, states, playing, waiting, failed, onMap, crossesAntimeridian }.
+ * `onMap` is false while the wanted frame loads.
  */
 export function createAnimation(map, { getTable, onChange }) {
   let request = null; // { product, config, times, grayscale }
@@ -48,6 +49,7 @@ export function createAnimation(map, { getTable, onChange }) {
       playing,
       waiting: playing && (waiting || moving),
       failed: states.filter((state) => state === 'failed').length,
+      onMap: shown === index || !states.includes('empty'),
       crossesAntimeridian: view?.crossesAntimeridian ?? false,
     });
   }
@@ -247,30 +249,38 @@ export function createAnimation(map, { getTable, onChange }) {
     playing = false;
     waiting = false;
     clearTimeout(timer);
+    index = shown ?? index; // A frame can be in the decoder. Keep this one.
     report();
   }
 
-  function seek(i) {
+  /** Show a frame. Skip failed frames in the direction of the move. */
+  function seek(wanted) {
     if (!request) return;
     pause();
+    const { length } = request.times;
+    const direction = wanted < index ? -1 : 1;
+    let i = wanted;
+    for (let n = 0; n < length && loader?.states[i] === 'failed'; n++) {
+      i = (i + direction + length) % length;
+    }
     index = i;
-    const state = loader?.states[i];
-    if (state === 'loaded') draw(i);
+    if (loader?.states[i] === 'loaded') draw(i);
     else {
-      shown = null; // frameSettled() shows it when it arrives.
-      if (state === 'failed') showFirst();
+      // Do not show the old image with the new time. frameSettled() shows the
+      // frame when it arrives.
+      shown = null;
+      detach();
     }
     report();
   }
 
-  /** Go to the previous (-1) or next (1) frame that did not fail. */
+  /** Go to the previous (-1) or next (1) frame. */
   function step(delta) {
-    if (!loader) return;
-    const { length } = loader.states;
-    for (let n = 1; n <= length; n++) {
-      const i = (((index + delta * n) % length) + length) % length;
-      if (loader.states[i] !== 'failed') return seek(i);
-    }
+    if (!request) return;
+    const { length } = request.times;
+    let i = (index + delta + length) % length;
+    for (let n = 0; n < length && loader?.states[i] === 'failed'; n++) i = (i + delta + length) % length;
+    seek(i);
   }
 
   // --- Map moves ------------------------------------------------------------
@@ -331,6 +341,7 @@ export function createAnimation(map, { getTable, onChange }) {
       forgetDecoded(() => false);
       detach();
       request = view = loader = canvas = shown = null;
+      index = 0;
       playing = waiting = started = moving = false;
     },
   };

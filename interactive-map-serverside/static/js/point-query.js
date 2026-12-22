@@ -5,7 +5,7 @@
 // That pixel is the index into the color table. It is not a physical value.
 
 import { fetchJson } from './api.js';
-import { make } from './dom.js';
+import { closeButton, make } from './dom.js';
 import { pixelBox } from './geometry.js';
 import { decodeIndexes } from './recolor.js';
 import { formatLocal, formatUtc } from './time.js';
@@ -59,7 +59,7 @@ export function createPointQuery(map, { getState, onQuery }) {
     ];
   }
 
-  async function query(event) {
+  async function query(position) {
     if (!enabled) return;
     onQuery(); // This stops the animation, so read the time after it.
     const { product, time } = getState();
@@ -67,12 +67,13 @@ export function createPointQuery(map, { getState, onQuery }) {
     close();
 
     // Past 180 degrees, the map gives a longitude such as 190. Use -170.
-    const place = event.lngLat.wrap();
+    const place = position.wrap();
     const result = make('div', { className: 'result', textContent: 'Loading' });
     result.setAttribute('role', 'status');
-    popup = new maplibregl.Popup({ closeOnClick: false, maxWidth: '280px', focusAfterOpen: false })
-      .setLngLat(event.lngLat)
+    popup = new maplibregl.Popup({ closeOnClick: false, closeButton: false, maxWidth: 'none', focusAfterOpen: false })
+      .setLngLat(position)
       .setDOMContent(make('div', {},
+        closeButton('Close the point query', close),
         result,
         make('p', { textContent: `${place.lat.toFixed(3)}, ${place.lng.toFixed(3)}` }),
         make('p', { textContent: formatLocal(time) }),
@@ -93,7 +94,11 @@ export function createPointQuery(map, { getState, onQuery }) {
       result.textContent = error.message;
     }
   }
-  map.on('click', query);
+  map.on('click', (event) => query(event.lngLat));
+  // With the keyboard: move the map with the arrow keys, then press Enter.
+  map.getCanvas().addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') query(map.getCenter());
+  });
 
   return {
     setEnabled(value) {

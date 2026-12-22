@@ -68,7 +68,7 @@ select, button.select {
 
 /* --- Top --- */
 header { grid-area: head; display: flex; align-items: stretch; min-height: 52px; margin-bottom: -8px; }
-header h1 { align-self: center; padding: 0 24px 0 16px; }
+header h1 { align-self: center; padding: 8px 24px 0 16px; }
 .tabs { display: flex; overflow-x: auto; scrollbar-width: none; }
 .tabs label { padding: 0 18px; margin-top: 8px; border-radius: var(--radius) var(--radius) 0 0; }
 .tabs label:hover { background: #a0a0a0; }
@@ -80,9 +80,9 @@ header h1 { align-self: center; padding: 0 24px 0 16px; }
 }
 .field { display: grid; gap: 3px; }
 .field > label, .field > .label { font-size: 13px; font-weight: 600; }
-#palette { width: 230px; }
-#start-time { min-width: 218px; }
-#status { flex: 1 1 200px; min-height: 34px; display: flex; align-items: center; text-wrap: balance; }
+#palette { width: 210px; text-overflow: ellipsis; }
+#start-time { min-width: 212px; }
+#status { flex: 1 1 140px; min-height: 34px; display: flex; align-items: center; text-wrap: balance; }
 
 /* --- Map --- */
 main { grid-area: map; position: relative; overflow: hidden; background: #c4c4c4; }
@@ -91,6 +91,16 @@ main { grid-area: map; position: relative; overflow: hidden; background: #c4c4c4
 #tools { position: absolute; left: 16px; top: 16px; display: flex; gap: 8px; }
 .maplibregl-ctrl-group { border-radius: var(--radius); background: var(--field); box-shadow: 0 0 0 1px var(--line) !important; }
 .maplibregl-ctrl-group button { min-height: 0; padding: 0; border: 0; }
+.maplibregl-ctrl-group button:focus:focus-visible { box-shadow: none; }
+.maplibregl-ctrl.maplibregl-ctrl-attrib { background: var(--panel); border-radius: var(--radius); }
+.maplibregl-ctrl-attrib a, .maplibregl-ctrl-attrib { color: var(--ink) !important; }
+.maplibregl-ctrl-attrib .maplibregl-ctrl-attrib-button { min-height: 24px; border: 0; background-color: var(--field); border-radius: var(--radius); }
+/* The place that Enter queries, when the map has the keyboard focus. */
+#map.point-query:has(canvas:focus-visible)::after {
+  content: ""; position: absolute; left: calc(50% - 10px); top: calc(50% - 10px); width: 20px; height: 20px; pointer-events: none;
+  background: linear-gradient(var(--ink) 0 0) 50% / 2px 100% no-repeat, linear-gradient(var(--ink) 0 0) 50% / 100% 2px no-repeat;
+}
+.maplibregl-canvas:focus-visible { outline-offset: -3px; }
 
 /* --- Time bar --- */
 #timebar { grid-area: time; display: grid; gap: 10px; padding: 12px 16px; background: var(--panel); }
@@ -149,20 +159,23 @@ button.icon svg { stroke: currentColor; stroke-width: 2; fill: none; }
 /* --- Palette editor --- */
 #editor {
   grid-area: editor; width: 370px; margin-left: 8px; padding: 10px 20px 20px;
-  display: flex; flex-direction: column; gap: 12px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 10px; overflow-y: auto; scroll-padding-bottom: 80px;
   background: var(--panel); scrollbar-color: var(--line) transparent;
 }
 #editor.standard { display: none; }
 #editor > * { flex-shrink: 0; }
 #editor header { min-height: 0; margin: 0 -10px 0 0; justify-content: space-between; align-items: center; }
 #editor h2 { font-size: 18px; }
-#editor h3 { font-size: 14px; font-weight: 700; margin-bottom: 8px; }
-#editor section { padding-top: 14px; border-top: 1px solid var(--line); }
+#editor h3 { font-size: 14px; font-weight: 700; margin-bottom: 6px; }
+#editor section { padding-top: 10px; border-top: 1px solid var(--line); }
 /* Save stays visible while the rest scrolls. */
 #editor section:last-child { position: sticky; bottom: -20px; margin-bottom: -20px; padding-bottom: 20px; background: var(--panel); }
 .stack { display: grid; gap: 4px; font-weight: 600; }
 .stack input { font-weight: 400; min-width: 0; }
 .wrap { flex-wrap: wrap; }
+.inline { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+label.inline { font-weight: 600; }
+label.inline input { flex: 1; min-width: 0; font-weight: 400; }
 .gradient { position: relative; height: 104px; margin: 0 14px; }
 /* The checks show through a color that is not opaque. */
 .bar {
@@ -176,7 +189,7 @@ button.icon svg { stroke: currentColor; stroke-width: 2; fill: none; }
 }
 .color-handle.selected { z-index: 1; height: 30px; outline: 2px solid var(--ink); outline-offset: 1px; }
 .color-handle:focus-visible { outline-width: 4px; }
-.color-handle span { position: absolute; top: 28px; left: 50%; transform: translateX(-50%); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
+.color-handle span { position: absolute; white-space: nowrap; top: 28px; left: 50%; transform: translateX(-50%); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
 .color-handle.selected span { top: 30px; }
 #editor input[type="color"] { width: 64px; height: 36px; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--field); cursor: pointer; }
 #editor [data-id="hex"] { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
@@ -185,14 +198,21 @@ button.icon svg { stroke: currentColor; stroke-width: 2; fill: none; }
 .cells .labels { font-size: 12px; }
 #editor [data-id="message"]:empty { display: none; }
 #editor [data-id="message"] { margin-bottom: 10px; }
-#editor [data-id="exact"] { margin-top: 6px; }
 
 /* --- Point query --- */
-.maplibregl-popup-content { padding: 12px 34px 12px 14px !important; font: 14px/1.4 Figtree, system-ui, sans-serif; background: var(--panel) !important; border: 1px solid var(--line); border-radius: var(--radius) !important; box-shadow: none !important; font-variant-numeric: tabular-nums; }
-.maplibregl-popup-anchor-bottom .maplibregl-popup-tip { border-top-color: var(--panel) !important; }
-.maplibregl-popup-anchor-top .maplibregl-popup-tip { border-bottom-color: var(--panel) !important; }
-.maplibregl-popup-close-button { min-height: 0; width: 28px; height: 28px; padding: 0; font-size: 18px; border: 0; background: none; }
-.result strong { display: flex; align-items: center; gap: 8px; font-size: 22px; }
+.maplibregl-popup-content {
+  width: 262px; padding: 12px 14px !important; font: 14px/20px Figtree, system-ui, sans-serif;
+  background: var(--panel) !important; border: 1px solid var(--ink);
+  border-radius: var(--radius) !important; box-shadow: none !important;
+  font-variant-numeric: tabular-nums;
+}
+.maplibregl-popup-content .icon { position: absolute; top: 4px; right: 4px; }
+/* A black pointer is clear on every basemap and every palette. */
+.maplibregl-popup[class*="anchor-bottom"] .maplibregl-popup-tip { border-top-color: var(--ink); }
+.maplibregl-popup[class*="anchor-top"] .maplibregl-popup-tip { border-bottom-color: var(--ink); }
+.maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--ink); }
+.maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: var(--ink); }
+.result strong { display: flex; align-items: center; gap: 8px; font-size: 22px; line-height: 28px; }
 .result p { font-weight: 600; margin-bottom: 4px; }
 .swatch { width: 26px; height: 20px; border: 1px solid var(--line); background: linear-gradient(var(--color), var(--color)), #fff; }
 
@@ -201,8 +221,8 @@ button.icon svg { stroke: currentColor; stroke-width: 2; fill: none; }
   .narrow { display: block; }
   header { flex-wrap: wrap; justify-content: space-between; align-items: center; padding-top: 8px; }
   header h1 { padding: 0 8px; }
-  .tabs { width: 100%; order: 3; }
-  .tabs label { padding-block: 9px; margin-top: 0; }
+  .tabs { width: 100%; order: 3; display: grid; grid-template-columns: 1fr 1fr; }
+  .tabs label { padding: 9px 10px; margin-top: 0; white-space: normal; border-radius: 0; }
   #status:empty { display: none; }
   #controls { padding: 10px 12px; gap: 10px 14px; max-height: 45dvh; overflow-y: auto; }
   #controls:not(.open) .field { display: none; }

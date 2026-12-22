@@ -68,11 +68,11 @@ export function createTimeBar(bar, { onPlay, onStep, onSeek, onSpeed }) {
 
   return {
     /** Show the correct bar before the data arrives. */
-    clear(view) {
+    clear(view, waiting = false) {
       last = null;
       bar.classList.toggle('static', view === 'static');
       find('#protocol').textContent = view === 'static' ? 'TMS: static view' : 'WMS: animation';
-      setPlay('Play', PLAY);
+      setPlay(waiting ? 'Loading' : 'Play', waiting ? PAUSE : PLAY);
       showTime(null);
       find('#frame-count').textContent = '';
       find('#frames-failed').textContent = '';
@@ -80,11 +80,11 @@ export function createTimeBar(bar, { onPlay, onStep, onSeek, onSpeed }) {
     },
     showStatic: showTime,
     showAnimation(state) {
-      const { index, times, states, playing, waiting, failed } = state;
+      const { index, times, states, playing, waiting, failed, onMap } = state;
       last = state;
       setPlay(waiting ? 'Loading' : playing ? 'Pause' : 'Play', playing ? PAUSE : PLAY);
       showTime(times[index]);
-      find('#frame-count').textContent = `Frame ${index + 1} of ${times.length}`;
+      find('#frame-count').textContent = `Frame ${index + 1} of ${times.length}${onMap ? '' : ', loading'}`;
       find('#frames-failed').textContent =
         failed ? `${failed} ${failed === 1 ? 'frame' : 'frames'} failed` : '';
       slider.max = times.length - 1;

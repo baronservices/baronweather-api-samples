@@ -37,9 +37,9 @@ def load_credentials() -> tuple[str, str] | None:
     """Read the key and secret from .env, or from the environment.
 
     Returns None when no usable pair is found. That is a reportable state,
-    not an error: the server still starts, still serves the basemap, and
-    /api/config tells the browser to show a setup message. A crash here would
-    make a missing .env look like a broken app.
+    not an error: the server still starts, and /api/config tells the browser
+    to show a setup message. A crash here would make a missing .env look like
+    a broken app.
 
     Two name pairs are accepted so that one .env file can serve every folder
     in this repository. BARON_API_KEY wins when both are present.
@@ -156,12 +156,12 @@ def wms_url(
 
     A bbox whose aspect ratio disagrees with width and height still returns
     HTTP 200 and silently distorts the image, so the caller must derive one
-    dimension from the other. app.js does this.
+    dimension from the other. geometry.js does this.
     """
     width, height = int(width), int(height)
     # Clamping width and height independently — two separate min() calls —
     # is exactly what produces the aspect-ratio mismatch this docstring (and
-    # app.js) warns about: a 4:1 request at 4000x1000 would come out 3000x1000,
+    # geometry.js) warns about: a 4:1 request at 4000x1000 would come out 3000x1000,
     # a 3:1 grid over a 4:1 region. Scale both dimensions by the same factor
     # instead, so the ratio the caller asked for survives the clamp. floor at
     # 1 so a very thin dimension cannot round down to 0 and get rejected

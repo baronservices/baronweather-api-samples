@@ -104,6 +104,7 @@ export function createCalendar(button, popup, { onSelect }) {
   popup.addEventListener('toggle', ({ newState }) => {
     button.setAttribute('aria-expanded', newState === 'open');
     if (newState !== 'open') return;
+    render(); // The page can be open since yesterday.
     const box = button.getBoundingClientRect();
     const left = Math.min(box.left, innerWidth - popup.offsetWidth - 8);
     const top = Math.min(box.bottom + 6, innerHeight - popup.offsetHeight - 8);
