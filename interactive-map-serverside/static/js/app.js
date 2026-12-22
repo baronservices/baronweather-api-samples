@@ -306,8 +306,12 @@ async function start() {
   calendar = createCalendar($('start-time'), $('calendar'), { onSelect: selectStart });
 
   if (!config.credentials) {
+    // The weather and the basemap both need the credentials.
     setStatus(config.setupMessage, true);
-    return; // The basemap needs the credentials too.
+    for (const control of document.querySelectorAll('button:not(.narrow), select, input')) {
+      control.disabled = true;
+    }
+    return;
   }
 
   map = createMap('map', $('basemap').value, config);
