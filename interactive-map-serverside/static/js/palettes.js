@@ -30,6 +30,12 @@ export function dataRange(entries) {
   return { first: entries.findIndex(visible), last: entries.findLastIndex(visible) };
 }
 
+/** The data value of an index: { number, unit }, or null if it has none. */
+export function valueAt(entries, index) {
+  const match = /^(-?[\d.]+)\s*(.*)$/.exec(entries[index]?.value ?? '');
+  return match && { number: match[1], unit: match[2] };
+}
+
 /** The colors that the product publishes. */
 export function publishedTable(entries) {
   const table = new Uint8ClampedArray(1024);
@@ -206,6 +212,11 @@ export async function listPalettes() {
 /** The parts of a palette that belong in a file. */
 export function withoutId({ version, name, product, mode, stops }) {
   return { version, name, product, mode, stops };
+}
+
+/** Palettes on the server have a long id. Built-in ones have a name. */
+export function isSaved(palette) {
+  return /^[0-9a-f]{32}$/.test(palette.id ?? '');
 }
 
 /** Save a palette. One without an id is new, and the server gives it an id. */

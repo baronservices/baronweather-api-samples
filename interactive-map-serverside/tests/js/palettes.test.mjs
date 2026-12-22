@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addStop, builtIns, checkImport, dataRange, editableCopy, exactCopy,
-  moveStop, publishedTable, removeStop, tableFor,
+  moveStop, publishedTable, removeStop, tableFor, valueAt,
 } from '../../static/js/palettes.js';
 
 const hex = (n) => n.toString(16).padStart(2, '0');
@@ -132,4 +132,11 @@ test('an import with a problem gives a sentence that names it', () => {
     { ...good, version: 2 }, { ...good, name: ' ' }]) {
     assert.equal(typeof checkImport(bad, 'p', RADAR), 'string');
   }
+});
+
+test('a legend value is split into a number and its unit', () => {
+  assert.deepEqual(valueAt([{ value: '35 dBZ' }], 0), { number: '35', unit: 'dBZ' });
+  assert.deepEqual(valueAt([{ value: '0.05 km' }], 0), { number: '0.05', unit: 'km' });
+  for (const value of ['Undefined', '', undefined]) assert.equal(valueAt([{ value }], 0), null);
+  assert.equal(valueAt([], 3), null);
 });

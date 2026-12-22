@@ -34,7 +34,7 @@ if [ ! -f .env ]; then
   # and make a missing .env look like a broken app.
   echo
   echo "WARNING: no .env found. Copy env.example to .env and add your key."
-  echo "         The map will load without weather until you do."
+  echo "         The page will open, but the map stays empty until you do."
   echo
 fi
 

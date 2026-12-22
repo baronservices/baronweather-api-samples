@@ -1,0 +1,108 @@
+// The value at one place on the map.
+//
+// Radar and visibility have a point endpoint, which returns a value and a
+// unit. For the other products, ask WMS for a grayscale image of 1 x 1 pixel.
+// That pixel is the index into the color table. It is not a physical value.
+
+import { fetchJson } from './api.js';
+import { make } from './dom.js';
+import { pixelBox } from './geometry.js';
+import { decodeIndexes } from './recolor.js';
+import { formatLocal, formatUtc } from './time.js';
+
+async function getValue({ product, config }, time, { lat, lng }, signal) {
+  const query = new URLSearchParams({ lat, lon: lng });
+  const url = `/api/point/${product}/${config}/${encodeURIComponent(time)}?${query}`;
+  return fetchJson(url, { signal });
+}
+
+async function getIndex({ product, config }, time, { lat, lng }, signal) {
+  const query = new URLSearchParams({
+    time, bbox: pixelBox(lng, lat), width: 1, height: 1, grayscale: 1,
+  });
+  const response = await fetch(`/api/wms/${product}/${config}?${query}`, { signal });
+  if (!response.ok) throw new Error(`The point query failed with ${response.status}.`);
+  return (await decodeIndexes(await response.blob())).indexes[0];
+}
+
+/**
+ * `getState` gives { product, time, table }: the product and time on the map,
+ * and the present colors. `onQuery` runs before each query.
+ */
+export function createPointQuery(map, { getState, onQuery }) {
+  let enabled = false;
+  let popup = null;
+  let request = null;
+  let showResult = null; // Draws the last result again, with the present colors.
+
+  function close() {
+    request?.abort();
+    request = null;
+    showResult = null;
+    popup?.remove();
+    popup = null;
+  }
+
+  function resultFor(answer) {
+    if (typeof answer !== 'number') {
+      return answer.value === null
+        ? [make('strong', { textContent: 'No data here' })]
+        : [make('strong', { textContent: `${answer.value} ${answer.units ?? ''}` })];
+    }
+    const color = getState().table.slice(answer * 4, answer * 4 + 4);
+    if (color[3] === 0) return [make('strong', { textContent: 'No data here' })];
+    const swatch = make('i', { className: 'swatch' });
+    swatch.style.setProperty('--color', `rgb(${color[0]} ${color[1]} ${color[2]} / ${color[3] / 255})`);
+    return [
+      make('strong', {}, swatch, String(answer)),
+      make('p', { textContent: 'Pixel index, not a physical value' }),
+    ];
+  }
+
+  async function query(event) {
+    if (!enabled) return;
+    onQuery(); // This stops the animation, so read the time after it.
+    const { product, time } = getState();
+    if (!time) return;
+    close();
+
+    // Past 180 degrees, the map gives a longitude such as 190. Use -170.
+    const place = event.lngLat.wrap();
+    const result = make('div', { className: 'result', textContent: 'Loading' });
+    result.setAttribute('role', 'status');
+    popup = new maplibregl.Popup({ closeOnClick: false, maxWidth: '280px', focusAfterOpen: false })
+      .setLngLat(event.lngLat)
+      .setDOMContent(make('div', {},
+        result,
+        make('p', { textContent: `${place.lat.toFixed(3)}, ${place.lng.toFixed(3)}` }),
+        make('p', { textContent: formatLocal(time) }),
+        make('p', { textContent: formatUtc(time) })))
+      .addTo(map);
+
+    const mine = new AbortController();
+    request = mine;
+    try {
+      const ask = product.pointQuery ? getValue : getIndex;
+      const answer = await ask(product, time, place, mine.signal);
+      if (mine !== request) return;
+      showResult = () => result.replaceChildren(...resultFor(answer));
+      showResult();
+    } catch (error) {
+      if (mine !== request) return;
+      result.classList.add('error');
+      result.textContent = error.message;
+    }
+  }
+  map.on('click', query);
+
+  return {
+    setEnabled(value) {
+      enabled = value;
+      map.getContainer().classList.toggle('point-query', value);
+      if (!value) close();
+    },
+    /** Use the present colors in the popup. */
+    repaint: () => showResult?.(),
+    close,
+  };
+}

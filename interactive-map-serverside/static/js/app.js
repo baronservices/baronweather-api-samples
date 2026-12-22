@@ -14,8 +14,13 @@
 import { fetchJson } from './api.js';
 import { createMap, setBasemap } from './basemap.js';
 import { createCalendar } from './calendar.js';
+import { addRadios, make, selectRadio } from './dom.js';
 import { getInstance, getPeriod } from './instances.js';
+import { createLegend } from './legend.js';
+import { createEditor } from './palette-editor.js';
 import { builtIns, listPalettes, publishedTable, tableFor } from './palettes.js';
+import { createPointQuery } from './point-query.js';
+import { loadSetting, saveSetting } from './settings.js';
 import { formatLocal, loopStart } from './time.js';
 import { createTimeBar } from './time-bar.js';
 import { registerIndexTiles, removeTms, repaintTms, showTms } from './tms.js';
@@ -41,6 +46,9 @@ let map;
 let animation;
 let timeBar;
 let calendar;
+let legend;
+let editor;
+let pointQuery;
 let table = null; // The colors on the map now. See palettes.js.
 let styleReady = false;
 let failureShown = false;
@@ -73,6 +81,7 @@ async function refresh({ play = false } = {}) {
   const { product, view, start, at, hours } = state;
   animation.destroy();
   removeTms(map);
+  pointQuery.close();
   state.time = null;
   state.times = [];
   // This can change the height of the map. Do it before the frames load.
@@ -125,16 +134,30 @@ function draw(startIndex = 0) {
 function updateTable() {
   const { grayscale, palette, entries } = state;
   table = grayscale ? tableFor(palette, entries) : publishedTable(entries);
+  legend.show(state.product.label, table, entries);
+  pointQuery.repaint();
 }
 
+let repaintPlanned = false;
+
+/** Show a palette change. Many changes in one screen frame are one repaint. */
 function repaint() {
-  updateTable();
-  if (state.view === 'static') repaintTms(map);
-  else animation.repaint();
+  if (repaintPlanned) return;
+  repaintPlanned = true;
+  requestAnimationFrame(() => {
+    repaintPlanned = false;
+    updateTable();
+    if (state.view === 'static') repaintTms(map);
+    else animation.repaint();
+  });
 }
+
+let lastIndex = null;
 
 function onAnimation(frames) {
   timeBar.showAnimation(frames);
+  if (frames.index !== lastIndex) pointQuery.close();
+  lastIndex = frames.index;
   if (frames.failed === frames.states.length) {
     setStatus('No frame could be loaded.', true);
   } else if (frames.crossesAntimeridian) {
@@ -146,23 +169,22 @@ function onAnimation(frames) {
 
 // --- Controls ---------------------------------------------------------------
 
-/** Fill an element with radio buttons. CSS shows them as tabs or segments. */
-function addRadios(container, options, selected, onChange) {
-  container.replaceChildren(...options.map(([value, text]) => {
-    const label = document.createElement('label');
-    const input = document.createElement('input');
-    Object.assign(input, { type: 'radio', name: container.id, value, checked: value === selected });
-    input.onchange = () => onChange(value);
-    label.append(input, text);
-    return label;
-  }));
+/** False if the user wants to keep the edits that are not saved. */
+function canLeaveEditor() {
+  return !editor.hasUnsavedEdits() || confirm('Discard the palette changes that are not saved?');
 }
 
-function selectRadio(container, value) {
-  for (const input of container.querySelectorAll('input')) input.checked = input.value === value;
+function closeEditor() {
+  editor.close();
+  $('edit-palette').setAttribute('aria-expanded', 'false');
 }
 
 function selectProduct(entry) {
+  if (!canLeaveEditor()) {
+    selectRadio($('products'), state.product.product);
+    return;
+  }
+  closeEditor();
   state.product = entry;
   refresh();
 }
@@ -170,6 +192,8 @@ function selectProduct(entry) {
 function selectVersion(grayscale) {
   state.grayscale = grayscale;
   $('palette-field').hidden = !grayscale;
+  // Standard hides the editor, but keeps the edits.
+  $('editor').classList.toggle('standard', !grayscale);
   if (!state.entries) return;
   updateTable();
   // Keep the frame and the playback.
@@ -202,26 +226,63 @@ function showStart() {
 
 function showPalettes() {
   const { product: { product }, entries, palette, savedPalettes } = state;
-  const group = (label, list) => {
-    const element = document.createElement('optgroup');
-    element.label = label;
-    element.append(...list.map((p) => new Option(p.name, p.id, false, p.id === palette.id)));
-    return element;
-  };
+  const group = (label, list) => make('optgroup', { label },
+    ...list.map((p) => new Option(p.name, p.id, false, p.id === palette.id)));
   const saved = savedPalettes.filter((p) => p.product === product);
   $('palette').replaceChildren(group('Built-in', builtIns(product, entries)));
   if (saved.length) $('palette').append(group('Saved', saved));
+  if (!palette.id) $('palette').prepend(new Option(`${palette.name} (not saved)`, '', true, true));
 }
 
 function selectPalette(id) {
+  if (!canLeaveEditor()) {
+    showPalettes();
+    return;
+  }
+  closeEditor();
   const { product: { product }, entries, savedPalettes } = state;
   state.palette = [...builtIns(product, entries), ...savedPalettes].find((p) => p.id === id);
+  showPalettes();
   repaint();
+}
+
+let beforeEdit = null; // The palette to show again if the user discards.
+
+function toggleEditor() {
+  if (editor.isOpen()) {
+    if (!canLeaveEditor()) return;
+    const discard = editor.hasUnsavedEdits() || !state.palette.id;
+    closeEditor();
+    if (discard) state.palette = beforeEdit;
+    showPalettes();
+    repaint();
+    $('edit-palette').focus();
+  } else if (state.entries) {
+    beforeEdit = state.palette;
+    editor.open(state.palette, state.entries);
+    $('edit-palette').setAttribute('aria-expanded', 'true');
+  }
+}
+
+function setTool(button, key, on, apply) {
+  const set = (value) => {
+    button.setAttribute('aria-pressed', value);
+    saveSetting(key, value);
+    apply(value);
+  };
+  button.onclick = () => set(button.getAttribute('aria-pressed') !== 'true');
+  set(loadSetting(key, on) === true);
 }
 
 // --- Start ------------------------------------------------------------------
 
 async function start() {
+  // Only narrow screens show this button.
+  $('show-controls').onclick = () => {
+    const open = $('controls').classList.toggle('open');
+    $('show-controls').setAttribute('aria-expanded', open);
+  };
+
   const config = await fetchJson('/api/config');
   [state.product] = config.products;
 
@@ -252,6 +313,34 @@ async function start() {
   map = createMap('map', $('basemap').value, config);
   animation = createAnimation(map, { getTable: () => table, onChange: onAnimation });
   registerIndexTiles(() => table);
+  pointQuery = createPointQuery(map, {
+    getState: () => ({
+      product: state.product,
+      time: state.view === 'static' ? state.time : animation.currentTime(),
+      table,
+    }),
+    onQuery: () => animation.pause(),
+  });
+  legend = createLegend($('legend'), { onClose: () => $('tool-legend').click() });
+  editor = createEditor($('editor'), {
+    onChange: (palette) => {
+      state.palette = palette;
+      showPalettes();
+      repaint();
+    },
+    onSaved: (palette) => {
+      state.savedPalettes = [...state.savedPalettes.filter((p) => p.id !== palette.id), palette];
+      state.palette = beforeEdit = palette;
+      showPalettes();
+    },
+    onDeleted: (id) => {
+      state.savedPalettes = state.savedPalettes.filter((p) => p.id !== id);
+      selectPalette('published');
+    },
+    onClose: toggleEditor,
+  });
+  setTool($('tool-point'), 'point-query', false, pointQuery.setEnabled);
+  setTool($('tool-legend'), 'legend', true, legend.setVisible);
 
   $('basemap').onchange = (event) => {
     styleReady = false;
@@ -277,6 +366,7 @@ async function start() {
     state.hours = Number(event.target.value);
     refresh();
   };
+  $('edit-palette').onclick = toggleEditor;
   $('palette').onchange = (event) => selectPalette(event.target.value);
 
   showStart();

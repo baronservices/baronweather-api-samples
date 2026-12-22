@@ -104,8 +104,8 @@ async def lifespan(app: FastAPI):
     if baron.load_credentials():
         log.info("Baron credentials loaded")
     else:
-        # A warning, not a crash. The server still serves the page and the
-        # basemap, and /api/config tells the browser to show the setup text.
+        # A warning, not a crash. The server still serves the page, and
+        # /api/config tells the browser to show the setup text.
         log.warning(SETUP_MESSAGE)
 
     app.state.client = httpx.AsyncClient(timeout=10.0)
@@ -367,7 +367,7 @@ async def tms_tile(
     """One signed, proxied, cached TMS tile.
 
     z, x, and y pass through untouched, so Baron's bottom-up row order still
-    reaches the browser and app.js still needs scheme: 'tms' on the source.
+    reaches the browser and tms.js still needs scheme: 'tms' on the source.
 
     The instance time is part of the cache key, so a cached tile can never be
     stale — a new instance simply produces keys nobody has asked for yet.
