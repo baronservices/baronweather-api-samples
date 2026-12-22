@@ -3,77 +3,99 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Baron Weather — Server-Side Map</title>
+<title>Baron API map sample</title>
+<link rel="icon" href="data:,">
+<link rel="preload" href="fonts/figtree-latin.woff2" as="font" type="font/woff2" crossorigin>
+<!-- MapLibre 5.24.0 is the newest release that works from a plain script tag. -->
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css">
-<style>
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  #map { position: absolute; inset: 0; }
-  #panel {
-    position: absolute; top: 12px; left: 12px; width: 260px; z-index: 1;
-    background: rgba(18, 20, 24, 0.92); color: #e8e8e8;
-    border: 1px solid #333; border-radius: 6px; padding: 12px; font-size: 12px;
-  }
-  #panel h1 {
-    font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase;
-    margin: 0 0 2px; color: #7fd4ff;
-  }
-  #panel .subtitle { color: #8a8f98; margin: 0 0 10px; font-size: 10px; }
-  #panel h2 {
-    font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase;
-    color: #8a8f98; margin: 12px 0 6px; font-weight: normal;
-  }
-  #products label { display: block; padding: 2px 0; cursor: pointer; }
-  #protocol button, #refresh {
-    font: inherit; background: #23262c; color: #cfd3d8;
-    border: 1px solid #3a3e45; border-radius: 4px; padding: 4px 10px; cursor: pointer;
-  }
-  #protocol button.on { background: #7fd4ff; border-color: #7fd4ff; color: #10131a; }
-  #refresh { margin-top: 12px; width: 100%; }
-  #status { color: #8a8f98; margin: 10px 0 0; min-height: 2.4em; word-break: break-word; }
-  #status.error { color: #ff9b9b; }
-  #legend-bar {
-    height: 12px; border: 1px solid #3a3e45; border-radius: 2px;
-    margin-top: 8px; display: none;
-  }
-  #legend-labels { display: flex; justify-content: space-between; color: #8a8f98; margin-top: 4px; }
-  #legend-note { color: #8a8f98; margin: 8px 0 0; }
-</style>
+<link rel="stylesheet" href="css/app.css">
 </head>
 <body>
-  <div id="map"></div>
+  <header>
+    <h1>Baron API map sample</h1>
+    <!-- app.js makes the tabs from /api/config. -->
+    <div id="products" class="tabs" role="radiogroup" aria-label="Product"></div>
+    <button id="show-controls" class="narrow" aria-expanded="false" aria-controls="controls">Controls</button>
+  </header>
 
-  <div id="panel">
-    <h1>Baron Weather</h1>
-    <p class="subtitle">Server-side signing</p>
-
-    <h2>Product</h2>
-    <!-- Built by app.js from /api/config, so the product list lives on the
-         server and exists in exactly one place. -->
-    <div id="products"></div>
-
-    <h2>Delivery</h2>
-    <div id="protocol">
-      <button data-protocol="tms" class="on">TMS</button>
-      <button data-protocol="wms">WMS</button>
+  <div id="controls">
+    <div class="field">
+      <span class="label" id="version-label">Version</span>
+      <div id="version" class="segments" role="radiogroup" aria-labelledby="version-label"></div>
     </div>
-
-    <button id="refresh">Refresh</button>
-
-    <p id="status">Starting…</p>
-
-    <!-- Populated by showLegend() in app.js. Empty when a product publishes
-         no legend, which is a normal state for some products. -->
-    <div id="legend">
-      <div id="legend-bar"></div>
-      <div id="legend-labels"></div>
-      <p id="legend-note"></p>
+    <div class="field" id="palette-field" hidden>
+      <label for="palette">Palette</label>
+      <div class="pair">
+        <select id="palette"></select>
+        <button id="edit-palette" aria-expanded="false" aria-controls="editor">Edit</button>
+      </div>
     </div>
+    <div class="field">
+      <label for="basemap">Basemap</label>
+      <select id="basemap">
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+        <option value="satellite">Satellite</option>
+      </select>
+    </div>
+    <div class="field">
+      <span class="label" id="start-label">Start time</span>
+      <div class="pair">
+        <button id="start-time" class="select" aria-labelledby="start-label start-time" aria-haspopup="dialog">Latest</button>
+        <button id="latest">Latest</button>
+      </div>
+    </div>
+    <div class="field">
+      <span class="label" id="view-label">View</span>
+      <div id="view" class="segments" role="radiogroup" aria-labelledby="view-label"></div>
+    </div>
+    <div class="field" id="lapse-field" hidden>
+      <label for="lapse">Lapse length</label>
+      <select id="lapse"></select>
+    </div>
+    <p id="status" role="status"></p>
   </div>
 
-  <!-- MapLibre 5.24.0 is the newest release with a classic build usable from
-       a plain script tag. Version 6.x is ES modules only. -->
+  <main>
+    <div id="map"></div>
+    <div id="tools" role="toolbar" aria-label="Map tools">
+      <button id="tool-point" aria-pressed="false">Point query</button>
+      <button id="tool-legend" aria-pressed="true">Legend</button>
+    </div>
+    <section id="legend" aria-label="Legend" hidden></section>
+  </main>
+
+  <aside id="editor" aria-label="Palette editor" hidden></aside>
+
+  <footer id="timebar" class="static">
+    <div class="row">
+      <button id="play" class="main">
+        <svg viewBox="0 0 14 16" width="14" height="16" aria-hidden="true"><path d="M0 0L14 8L0 16Z"/></svg>
+        <span>Play</span>
+      </button>
+      <span class="animation-only pair">
+        <button id="previous">Previous</button>
+        <button id="next">Next</button>
+      </span>
+      <strong id="time-local"></strong>
+      <span id="time-utc"></span>
+      <span id="frame-count" class="animation-only"></span>
+      <span id="frames-failed" class="animation-only error"></span>
+      <span class="space"></span>
+      <label class="animation-only">Speed <select id="speed"></select></label>
+      <span id="protocol"></span>
+    </div>
+    <!-- The canvas shows one mark for each frame. The slider on top of it is
+         transparent, and gives the keyboard and pointer control. -->
+    <div id="frames" class="animation-only">
+      <canvas aria-hidden="true"></canvas>
+      <input type="range" min="0" value="0" aria-label="Frame">
+    </div>
+  </footer>
+
+  <div id="calendar" popover role="dialog" aria-label="Start time"></div>
+
   <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
-  <script type="module" src="app.js"></script>
+  <script type="module" src="js/app.js"></script>
 </body>
 </html>

@@ -1,0 +1,130 @@
+/* The frame has no hue, so it does not change how you see the weather colors.
+   Black means "on" or "main action". The only other color is for errors. */
+@font-face {
+  font-family: Figtree;
+  src: url("../fonts/figtree-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+:root {
+  --frame: #8c8c8c;
+  --panel: #d9d9d9;
+  --field: #f2f2f2;
+  --line: #757575;
+  --ink: #1a1a1a;
+  --error: #a3142a;
+  --radius: 2px;
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+::selection { background: var(--ink); color: #fff; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+body {
+  height: 100dvh; overflow: hidden;
+  display: grid; row-gap: 8px; padding: 0 8px 8px;
+  grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr) auto;
+  grid-template-areas: "head head" "controls controls" "map editor" "time time";
+  font: 14px/1.4 Figtree, system-ui, sans-serif;
+  color: var(--ink); background: var(--frame); accent-color: var(--ink);
+}
+h1 { font-size: 18px; font-weight: 700; white-space: nowrap; }
+h2 { font-size: 14px; font-weight: 700; }
+.error { color: var(--error); font-weight: 600; }
+.space { flex: 1; }
+.narrow { display: none; }
+
+/* --- Buttons and fields --- */
+button, select, input { font: inherit; color: inherit; }
+button, select, input[type="text"], input[type="time"] {
+  min-height: 34px; padding: 5px 12px; white-space: nowrap;
+  background-color: var(--field); border: 1px solid var(--line); border-radius: var(--radius);
+}
+button, select { cursor: pointer; }
+button:hover, select:hover { background-color: #fff; }
+button:active { background-color: var(--panel); }
+button:disabled { color: #666; background-color: var(--panel); cursor: default; }
+button[aria-pressed="true"], button.main { background-color: var(--ink); border-color: var(--ink); color: #fff; font-weight: 700; }
+button[aria-pressed="true"]:hover, button.main:hover { background-color: #000; }
+select, button.select {
+  appearance: none; padding-right: 30px; text-align: left;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='7' fill='none' stroke='%231a1a1a' stroke-width='2'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 11px center;
+}
+.pair { display: flex; gap: 6px; }
+
+/* Radio buttons that look like tabs or segments. The real inputs stay, so the
+   arrow keys work. */
+.tabs input, .segments input { position: absolute; opacity: 0; pointer-events: none; }
+.tabs label, .segments label { position: relative; display: flex; align-items: center; cursor: pointer; white-space: nowrap; }
+.tabs label:has(:focus-visible), .segments label:has(:focus-visible) { outline: 3px solid var(--ink); outline-offset: -3px; }
+.segments { display: flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--field); }
+.segments label { min-height: 32px; padding: 5px 14px; flex: 1; justify-content: center; }
+.segments label:hover { background: #fff; }
+.segments label:has(:checked) { background: var(--ink); color: #fff; font-weight: 700; }
+.segments label:has(:checked):has(:focus-visible) { outline-color: #fff; outline-width: 2px; outline-offset: -5px; }
+
+/* --- Top --- */
+header { grid-area: head; display: flex; align-items: stretch; min-height: 52px; margin-bottom: -8px; }
+header h1 { align-self: center; padding: 0 24px 0 16px; }
+.tabs { display: flex; overflow-x: auto; scrollbar-width: none; }
+.tabs label { padding: 0 18px; margin-top: 8px; border-radius: var(--radius) var(--radius) 0 0; }
+.tabs label:hover { background: #a0a0a0; }
+.tabs label:has(:checked) { background: var(--panel); font-weight: 700; }
+
+#controls {
+  grid-area: controls; display: flex; flex-wrap: wrap; align-items: end; gap: 10px 20px;
+  padding: 10px 16px 12px; background: var(--panel);
+}
+.field { display: grid; gap: 3px; }
+.field > label, .field > .label { font-size: 13px; font-weight: 600; }
+#palette { width: 190px; }
+#start-time { min-width: 218px; }
+#status { flex: 1 1 200px; min-height: 34px; display: flex; align-items: center; text-wrap: balance; }
+
+/* --- Map --- */
+main { grid-area: map; position: relative; overflow: hidden; background: #c4c4c4; }
+#map { position: absolute; inset: 0; font: inherit; }
+#map.point-query .maplibregl-canvas-container { cursor: crosshair; }
+#tools { position: absolute; left: 16px; top: 16px; display: flex; gap: 8px; }
+.maplibregl-ctrl-group { border-radius: var(--radius); background: var(--field); box-shadow: 0 0 0 1px var(--line) !important; }
+.maplibregl-ctrl-group button { min-height: 0; padding: 0; border: 0; }
+
+/* --- Time bar --- */
+#timebar { grid-area: time; display: grid; gap: 10px; padding: 12px 16px; background: var(--panel); }
+#timebar .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-variant-numeric: tabular-nums; }
+#timebar.static .animation-only { display: none; }
+#play { display: flex; align-items: center; justify-content: center; gap: 12px; min-width: 132px; min-height: 46px; font-size: 18px; }
+#play svg { fill: currentColor; flex: none; }
+#time-local { font-size: 20px; }
+#frame-count { min-width: 11ch; }
+#frames { position: relative; height: 28px; border-radius: var(--radius); }
+#frames:has(:focus-visible) { outline: 3px solid var(--ink); outline-offset: 4px; }
+#frames canvas { position: absolute; width: 100%; height: 100%; }
+#frames input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; appearance: none; }
+#frames input::-webkit-slider-thumb { appearance: none; width: 1px; height: 28px; }
+#frames input::-moz-range-thumb { width: 1px; height: 28px; border: 0; }
+
+/* --- Calendar --- */
+#calendar {
+  position: fixed; margin: 0; padding: 16px; width: 312px; color: inherit;
+  background: var(--panel); border: 1px solid var(--ink); border-radius: var(--radius);
+  box-shadow: 0 6px 18px rgb(0 0 0 / .3);
+}
+#calendar .pair { margin-bottom: 10px; }
+#calendar .pair select { flex: 1; }
+#calendar table { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
+#calendar th { font-weight: 600; font-size: 13px; padding: 4px 0; }
+#calendar td { padding: 1px; }
+#calendar td button { width: 100%; padding: 0; background: none; border-color: transparent; }
+#calendar td button:hover:enabled { background: #fff; }
+#calendar td button.other { color: #555; }
+#calendar td button:disabled { color: #858585; text-decoration: line-through; }
+#calendar td button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+#calendar .time { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 4px; font-weight: 600; }
+#calendar p { margin-bottom: 12px; min-height: 20px; }
+#calendar .main { width: 100%; }
+
+@media (prefers-reduced-motion: no-preference) {
+  button, select, .segments label, .tabs label { transition: background-color .12s ease-out; }
+}
