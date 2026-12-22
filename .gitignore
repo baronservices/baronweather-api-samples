@@ -37,3 +37,6 @@ sigwx-client/scripts/*.png
 sigwx-client/**/renders/
 sigwx-client/**/*.zip
 sigwx-client/**/__MACOSX/
+
+# interactive-map-serverside: palettes that users save
+interactive-map-serverside/palettes/

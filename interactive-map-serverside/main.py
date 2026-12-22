@@ -9,6 +9,7 @@ and forwards the bytes. Keeping that boundary is what makes the two apps
 readable side by side.
 """
 
+import json
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -22,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 
 import baron
 import instances
+import palettes
 from cache import TTLCache
 
 logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
@@ -553,6 +555,68 @@ async def point(
     except (ValueError, AttributeError):
         log_upstream("point", response, "unreadable body")
         raise HTTPException(status_code=502, detail="The point value was not readable.")
+
+
+MAX_PALETTE_BYTES = 64 * 1024
+
+
+async def read_palette(request: Request) -> dict:
+    """Read and check the palette in a request body."""
+    # Another website can send a form or plain text to this server without a
+    # browser check, but not JSON. So accept only JSON.
+    if request.headers.get("content-type", "").split(";")[0] != "application/json":
+        raise HTTPException(status_code=415, detail="Send the palette as JSON.")
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_PALETTE_BYTES:
+            raise HTTPException(status_code=413, detail="The palette is too large.")
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError):
+        raise HTTPException(status_code=400, detail="The body is not valid JSON.")
+    try:
+        return palettes.validate(data, {entry["product"] for entry in PRODUCTS})
+    except ValueError as error:
+        # These messages come from palettes.py and contain no server data.
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@app.exception_handler(palettes.StorageError)
+async def palette_not_saved(request: Request, error: Exception) -> JSONResponse:
+    log.error("A palette file operation failed")
+    return JSONResponse({"detail": "The palette could not be saved."}, 500)
+
+
+@app.get("/api/palettes")
+def list_palettes() -> dict:
+    """Every palette saved on this server."""
+    return {"palettes": palettes.list_all()}
+
+
+@app.post("/api/palettes", status_code=201)
+async def create_palette(request: Request) -> dict:
+    """Save a new palette. The server makes the id."""
+    return palettes.create(await read_palette(request))
+
+
+@app.put("/api/palettes/{palette_id}")
+async def replace_palette(palette_id: str, request: Request) -> dict:
+    """Replace a saved palette."""
+    data = await read_palette(request)
+    try:
+        return palettes.replace(palette_id, data)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Unknown palette.")
+
+
+@app.delete("/api/palettes/{palette_id}", status_code=204)
+def delete_palette(palette_id: str) -> None:
+    """Delete a saved palette."""
+    try:
+        palettes.delete(palette_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Unknown palette.")
 
 
 @app.get("/basemap/{path:path}")
