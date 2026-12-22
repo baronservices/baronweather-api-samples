@@ -49,7 +49,7 @@ export function createAnimation(map, { getTable, onChange }) {
       playing,
       waiting: playing && (waiting || moving),
       failed: states.filter((state) => state === 'failed').length,
-      onMap: shown === index || !states.includes('empty'),
+      onMap: shown === index || !states.includes('empty') || view?.crossesAntimeridian === true,
       crossesAntimeridian: view?.crossesAntimeridian ?? false,
     });
   }

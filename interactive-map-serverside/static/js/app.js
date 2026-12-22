@@ -152,7 +152,7 @@ function redraw() {
 
 function pressPlay() {
   if (state.view === 'static') selectView('animation', { play: true });
-  else if (loading || drawSkipped) {
+  else if (loading || (drawSkipped && !basemapError)) {
     playWanted = !playWanted;
     timeBar.clear('animation', playWanted);
   } else if (animation.isPlaying()) animation.pause();
@@ -393,6 +393,9 @@ async function start() {
     if (!styleReady) {
       basemapError = 'The basemap did not load, so the map is empty. Your key must include the basemap.';
       setStatus('');
+      // Play cannot start without a basemap.
+      if (playWanted && !loading) timeBar.clear(state.view);
+      playWanted = false;
       return;
     }
     if (failureShown) return;

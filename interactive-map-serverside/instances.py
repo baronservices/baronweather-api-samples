@@ -36,7 +36,7 @@ async def in_period(fetch_page: FetchPage, start: datetime, end: datetime) -> li
     """All instance times from start to end, both included, oldest first."""
     first, last = start.strftime(TIME_FORMAT), end.strftime(TIME_FORMAT)
     older_than = (end + ONE_SECOND).strftime(TIME_FORMAT)
-    found = set()
+    found: set[str] = set()
 
     for _ in range(MAX_PAGES):
         page = await fetch_page(older_than)

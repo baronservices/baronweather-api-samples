@@ -576,7 +576,7 @@ async def read_palette(request: Request) -> dict:
     except (ValueError, RecursionError):
         raise HTTPException(status_code=400, detail="The body is not valid JSON.")
     try:
-        return palettes.validate(data, {entry["product"] for entry in PRODUCTS})
+        return palettes.validate(data, {str(entry["product"]) for entry in PRODUCTS})
     except ValueError as error:
         # These messages come from palettes.py and contain no server data.
         raise HTTPException(status_code=400, detail=str(error))
