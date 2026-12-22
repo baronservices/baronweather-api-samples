@@ -12,10 +12,11 @@ readable side by side.
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException, Response
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 import baron
@@ -40,25 +41,39 @@ log.setLevel(logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
-# Products live here and nowhere else. app.js builds its radio buttons from
-# /api/config, so adding a product is a one-line change in one file.
+# Products live here and nowhere else. The page builds its tabs from
+# /api/config, so adding a product is a change in one place.
+# "pointQuery" says if the API answers point queries for the product.
 PRODUCTS = [
     {
-        "label": "Max Reflectivity Composite",
+        "label": "North American Radar",
         "product": "C39-0x0302-0",
         "config": "Standard-Mercator",
-    },
-    {
-        "label": "Lightning Heatmap",
-        "product": "lightning-heatmap-global",
-        "config": "Standard-Mercator",
+        "pointQuery": True,
     },
     {
         "label": "GOES East Full Disk IR",
         "product": "goes-east-fulldisk-hires-ir",
         "config": "Standard-Mercator",
+        "pointQuery": False,
+    },
+    {
+        "label": "GLM Lightning Heat Map, 5 min",
+        "product": "glm-lightning-heatmap-5min",
+        "config": "Standard-Mercator",
+        "pointQuery": False,
+    },
+    {
+        "label": "Rapid Analysis, CONUS Visibility",
+        "product": "C42-0x080C-0",
+        "config": "Standard-Mercator",
+        "pointQuery": True,
     },
 ]
+
+# The API accepts only "0" or "1" for WMS, so the routes accept the same.
+# With "1", each pixel is an index into the product's color table.
+Grayscale = Literal["0", "1"]
 
 DEFAULT_CENTER = [-90, 30]
 DEFAULT_ZOOM = 3
@@ -95,6 +110,18 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Baron Weather — Server-Side Map", lifespan=lifespan)
+
+# This server spends your key, so it answers only its own address. Without
+# this check, another website could use it through DNS rebinding.
+ALLOWED_HOSTS = {"localhost:8000", "127.0.0.1:8000"}
+
+
+@app.middleware("http")
+async def check_host(request: Request, call_next):
+    """Refuse a request that is not addressed to this server."""
+    if request.headers.get("host") not in ALLOWED_HOSTS:
+        return PlainTextResponse("This server answers only localhost:8000.", 403)
+    return await call_next(request)
 
 
 def find_product(product: str, config: str) -> dict | None:
@@ -170,11 +197,27 @@ async def fetch_upstream(client: httpx.AsyncClient, url: str, params: dict):
             status_code=504,
             detail=f"{httpx.URL(url).host} did not answer within 10 seconds.",
         )
-    except httpx.RequestError as error:
+    except httpx.RequestError:
+        # The exception text can contain the signed URL, so do not repeat it.
         raise HTTPException(
             status_code=504,
-            detail=f"Could not reach {httpx.URL(url).host}: {error}",
+            detail=f"Could not reach {httpx.URL(url).host}.",
         )
+
+
+def log_upstream(route: str, response: httpx.Response, category: str) -> None:
+    """Log an upstream problem without its body or its URL.
+
+    An error body can repeat the signed URL, which contains the key and a
+    signature that is valid for about 15 minutes. Log only safe facts.
+    """
+    log.warning(
+        "%s: %s (status %s, content-type %r)",
+        route,
+        category,
+        response.status_code,
+        response.headers.get("content-type", ""),
+    )
 
 
 def looks_like_image(response: httpx.Response) -> bool:
@@ -189,6 +232,28 @@ def looks_like_image(response: httpx.Response) -> bool:
     """
     content_type = response.headers.get("content-type", "")
     return content_type.startswith("image/") and len(response.content) > 0
+
+
+def image_reply(route: str, response: httpx.Response, headers: dict) -> Response:
+    """Turn an upstream image response into the reply for the browser.
+
+    The upstream status passes through, so a 403 still reads as a 403 in the
+    browser. An upstream error body never does: the browser gets an empty one.
+    """
+    if response.status_code != 200:
+        log_upstream(route, response, "error status")
+        return Response(
+            content=b"",
+            status_code=response.status_code,
+            media_type="image/png",
+            headers={"Cache-Control": "no-store"},
+        )
+    if not looks_like_image(response):
+        log_upstream(route, response, "not an image")
+        raise HTTPException(
+            status_code=502, detail=f"The {route} reply was not an image."
+        )
+    return Response(content=response.content, media_type="image/png", headers=headers)
 
 
 @app.get("/api/instance/{product}/{config}")
@@ -231,12 +296,8 @@ async def instance(product: str, config: str) -> dict:
                 detail=f"{product} has no published instances.",
             )
         time = instances[0]["time"]
-    except (ValueError, KeyError, TypeError, IndexError) as error:
-        log.warning(
-            "Instance lookup returned an unreadable body (%s): %s",
-            error,
-            response.text[:200],
-        )
+    except (ValueError, KeyError, TypeError, IndexError):
+        log_upstream("instance", response, "unreadable body")
         raise HTTPException(
             status_code=502,
             detail=f"{product} returned an unreadable instance list.",
@@ -247,7 +308,13 @@ async def instance(product: str, config: str) -> dict:
 
 @app.get("/api/tms/{product}/{config}/{time}/{z}/{x}/{y}.png")
 async def tms_tile(
-    product: str, config: str, time: str, z: int, x: int, y: int
+    product: str,
+    config: str,
+    time: str,
+    z: int,
+    x: int,
+    y: int,
+    grayscale: Grayscale = "0",
 ) -> Response:
     """One signed, proxied, cached TMS tile.
 
@@ -273,7 +340,7 @@ async def tms_tile(
             "2026-08-11T16:20:38Z.",
         )
 
-    key = f"tms:{product}:{config}:{time}:{z}:{x}:{y}"
+    key = f"tms:{product}:{config}:{time}:{z}:{x}:{y}:{grayscale}"
     cached = tile_cache.get(key)
     if cached is not None:
         return Response(
@@ -285,55 +352,18 @@ async def tms_tile(
     response = await fetch_upstream(
         app.state.client,
         baron.tms_url(product, config, time, z, x, y),
-        baron.signed_params(),
+        {"grayscale": grayscale, **baron.signed_params()},
     )
 
-    # A 200 is not proof of a tile: see looks_like_image. Catching this
-    # before the cache write is what keeps a ServiceExceptionReport from
-    # being pinned as image/png for the next sixty seconds.
-    if response.status_code == 200 and not looks_like_image(response):
-        log.warning(
-            "Tile upstream returned 200 with a non-image body (content-type "
-            "%r): %s",
-            response.headers.get("content-type", ""),
-            response.text[:200],
-        )
-        raise HTTPException(
-            status_code=502,
-            detail="Tile upstream returned a non-image body.",
-        )
-
-    # Only success is worth keeping. Caching a 403 or a 404 would hold a
-    # transient failure in place for the full TTL.
-    if response.status_code == 200:
+    reply = image_reply(
+        "tms",
+        response,
+        {"Cache-Control": "public, max-age=300", "X-Cache": "MISS"},
+    )
+    # Keep only a good tile. A cached 403 or 404 would outlive its cause.
+    if reply.status_code == 200:
         tile_cache.set(key, response.content)
-
-    # The upstream status passes through rather than being flattened, so a
-    # 403 storm in the browser console still reads as a 403. The upstream
-    # BODY does not: it is logged here, where it is safe to read, and the
-    # browser gets an empty one. Nothing in this app puts a credential in an
-    # error body, but an upstream could, and the promise that nothing secret
-    # reaches the browser should be kept by this code rather than by the
-    # formatting choices of a service we do not control.
-    if response.status_code != 200:
-        log.warning(
-            "Tile upstream returned %s: %s",
-            response.status_code,
-            response.text[:200],
-        )
-        return Response(
-            content=b"",
-            status_code=response.status_code,
-            media_type="image/png",
-            headers={"Cache-Control": "no-store", "X-Cache": "MISS"},
-        )
-
-    return Response(
-        content=response.content,
-        status_code=response.status_code,
-        media_type="image/png",
-        headers={"Cache-Control": "public, max-age=300", "X-Cache": "MISS"},
-    )
+    return reply
 
 
 @app.get("/api/wms/{product}/{config}")
@@ -344,13 +374,14 @@ async def wms_image(
     bbox: str,
     width: int,
     height: int,
+    grayscale: Grayscale = "0",
 ) -> Response:
     """One signed, proxied WMS GetMap image for the current view.
 
     Not cached, and not by oversight: WMS serves one image for one arbitrary
     viewport, so the same URL is essentially never requested twice.
 
-    app.js derives height from the bbox aspect ratio, because a bbox whose
+    The browser derives height from the bbox aspect ratio, because a bbox whose
     aspect disagrees with width and height still returns HTTP 200 and silently
     distorts the image. There is no upstream error to catch, so the mismatch
     has to be prevented rather than detected.
@@ -378,67 +409,20 @@ async def wms_image(
         )
 
     url, params = baron.wms_url(product, config, time, bbox, width, height)
-    params.update(baron.signed_params())
+    params.update(baron.signed_params(), grayscale=grayscale)
 
     response = await fetch_upstream(app.state.client, url, params)
 
-    # A 200 is not proof of an image: see looks_like_image. WMS answers a
-    # bad request with a 200 and an XML ServiceExceptionReport just as
-    # readily as TMS does, and this route has no cache to protect but the
-    # browser still deserves 502 rather than an XML document labelled
-    # image/png.
-    if response.status_code == 200 and not looks_like_image(response):
-        log.warning(
-            "WMS upstream returned 200 with a non-image body (content-type "
-            "%r): %s",
-            response.headers.get("content-type", ""),
-            response.text[:200],
-        )
-        raise HTTPException(
-            status_code=502,
-            detail="WMS upstream returned a non-image body.",
-        )
-
-    # The upstream status passes through rather than being flattened, so a
-    # 403 storm in the browser console still reads as a 403. The upstream
-    # BODY does not: it is logged here, where it is safe to read, and the
-    # browser gets an empty one. Nothing in this app puts a credential in an
-    # error body, but an upstream could, and the promise that nothing secret
-    # reaches the browser should be kept by this code rather than by the
-    # formatting choices of a service we do not control.
-    if response.status_code != 200:
-        log.warning(
-            "WMS upstream returned %s: %s",
-            response.status_code,
-            response.text[:200],
-        )
-        return Response(
-            content=b"",
-            status_code=response.status_code,
-            media_type="image/png",
-            headers={"Cache-Control": "no-store"},
-        )
-
-    return Response(
-        content=response.content,
-        status_code=response.status_code,
-        media_type="image/png",
-        headers={"Cache-Control": "no-store"},
-    )
+    return image_reply("wms", response, {"Cache-Control": "no-store"})
 
 
 @app.get("/api/legend/{product}/{config}")
 async def legend(product: str, config: str) -> Response:
-    """The product's published legend, or 404 when there is none.
+    """The product's color table, or 404 when there is none.
 
-    The legend CDN is public, so this route needs no credentials and does not
-    call require_credentials(). It is proxied anyway for three reasons: the
-    browser then has exactly one origin and CORS never arises, the CDN's
-    403 can be normalised into an honest 404, and the response shares the
-    tile cache.
-
-    "No legend" is a normal, permanent state for some products, not a fault.
-    lightning-heatmap-global has never published one.
+    Entry N is the color of grayscale pixel value N. The legend CDN is
+    public, so this route signs nothing and needs no credentials. It is
+    proxied so that the browser has one origin and shares the tile cache.
     """
     if find_product(product, config) is None:
         raise HTTPException(status_code=404, detail=f"Unknown product: {product}")
@@ -466,34 +450,20 @@ async def legend(product: str, config: str) -> Response:
         )
     if response.status_code != 200:
         # A 500 is an outage, not an absence. Keep them distinguishable.
-        log.warning(
-            "Legend upstream returned %s: %s",
-            response.status_code,
-            response.text[:200],
-        )
+        log_upstream("legend", response, "error status")
         raise HTTPException(
             status_code=502,
             detail=f"Legend fetch failed with {response.status_code}.",
         )
 
-    # A 200 body is not proof of a legend: malformed JSON forwarded verbatim
-    # would be cached and handed to the browser as application/json, whose
-    # own JSON.parse then fails in a way indistinguishable from a network
-    # error. That failure is never allowed to read as 404 — 404 is this
-    # app's signal for "genuinely absent", and a parse failure is an outage,
-    # which has to stay distinguishable from an absence just like a 500 does.
+    # A 200 is not proof of a legend. Check the shape before it is cached.
     try:
-        response.json()
-    except ValueError as error:
-        log.warning(
-            "Legend upstream returned unparseable JSON (%s): %s",
-            error,
-            response.text[:200],
-        )
-        raise HTTPException(
-            status_code=502,
-            detail=f"Legend body was not valid JSON: {error}",
-        )
+        usable = bool(response.json()["palettes"][0]["entries"])
+    except (ValueError, KeyError, TypeError, IndexError):
+        usable = False
+    if not usable:
+        log_upstream("legend", response, "unreadable body")
+        raise HTTPException(status_code=502, detail="The legend was not readable.")
 
     tile_cache.set(key, response.content)
     return Response(

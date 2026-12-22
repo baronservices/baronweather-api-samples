@@ -26,7 +26,9 @@ def client(monkeypatch):
     monkeypatch.setenv("BARON_API_SECRET", "demo_secret")
     baron.load_credentials()
     main.tile_cache._items.clear()
-    with TestClient(main.app) as test_client:
+    # The server answers only its own address, so the default host,
+    # "testserver", would get 403.
+    with TestClient(main.app, base_url="http://localhost:8000") as test_client:
         yield test_client
 
 
@@ -46,7 +48,7 @@ def test_health_reports_missing_credentials(client, monkeypatch):
     assert client.get("/health").json()["credentials"] is False
 
 
-def test_config_lists_the_three_products(client):
+def test_config_lists_the_four_products(client):
     body = client.get("/api/config").json()
     assert body["credentials"] is True
     assert body["center"] == [-90, 30]
@@ -54,9 +56,11 @@ def test_config_lists_the_three_products(client):
     codes = [p["product"] for p in body["products"]]
     assert codes == [
         "C39-0x0302-0",
-        "lightning-heatmap-global",
         "goes-east-fulldisk-hires-ir",
+        "glm-lightning-heatmap-5min",
+        "C42-0x080C-0",
     ]
+    assert [p["pointQuery"] for p in body["products"]] == [True, False, False, True]
     assert all(p["config"] == "Standard-Mercator" for p in body["products"])
 
 
@@ -611,3 +615,80 @@ def test_wms_error_body_never_reaches_the_browser(client):
     assert response.content == b""
     assert b"SECRET_KEY" not in response.content
     assert b"sig=" not in response.content
+
+
+@pytest.mark.parametrize("path", [
+    TILE_PATH,
+    WMS_PATH + "?" + str(httpx.QueryParams(WMS_QUERY)),
+    INSTANCE_PATH,
+    LEGEND_PATH,
+])
+@pytest.mark.parametrize("status", [200, 403, 500])
+def test_leaky_upstream_body_reaches_neither_browser_nor_log(client, caplog, path, status):
+    caplog.set_level("DEBUG", logger="baron-map")
+    client.app.state.client = mock_upstream(
+        lambda request: httpx.Response(status, content=LEAKY_ERROR_BODY)
+    )
+    response = client.get(path)
+    assert response.status_code >= 400
+    for text in (caplog.text, response.text):
+        assert "SECRET_KEY" not in text
+        assert "sig=" not in text
+
+
+def test_a_connection_error_does_not_repeat_the_signed_url(client, caplog):
+    def handler(request):
+        raise httpx.ConnectError(f"failed for {request.url}", request=request)
+
+    client.app.state.client = mock_upstream(handler)
+    response = client.get(TILE_PATH)
+    assert response.status_code == 504
+    for text in (caplog.text, response.text):
+        assert "demo_key" not in text
+        assert "sig=" not in text
+
+
+# --- Host check --------------------------------------------------------------
+
+
+def test_other_hosts_are_rejected(client):
+    assert client.get("/health", headers={"host": "evil.example"}).status_code == 403
+    assert client.get("/", headers={"host": "evil.example"}).status_code == 403
+    assert client.get("/health", headers={"host": "127.0.0.1:8000"}).status_code == 200
+
+
+# --- grayscale ---------------------------------------------------------------
+
+
+def test_grayscale_tile_goes_upstream_and_has_its_own_cache_key(client):
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.params.get("grayscale"))
+        return httpx.Response(
+            200, content=b"\x89PNG", headers={"content-type": "image/png"}
+        )
+
+    client.app.state.client = mock_upstream(handler)
+    client.get(TILE_PATH)
+    client.get(TILE_PATH + "?grayscale=1")
+    assert len(seen) == 2
+    assert seen[1] == "1"
+
+
+def test_grayscale_wms_goes_upstream(client):
+    def handler(request):
+        assert request.url.params["grayscale"] == "1"
+        return httpx.Response(
+            200, content=b"\x89PNG", headers={"content-type": "image/png"}
+        )
+
+    client.app.state.client = mock_upstream(handler)
+    response = client.get(WMS_PATH, params={**WMS_QUERY, "grayscale": "1"})
+    assert response.status_code == 200
+
+
+def test_grayscale_must_be_0_or_1(client):
+    assert client.get(TILE_PATH + "?grayscale=true").status_code == 422
+    response = client.get(WMS_PATH, params={**WMS_QUERY, "grayscale": "true"})
+    assert response.status_code == 422

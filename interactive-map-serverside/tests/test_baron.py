@@ -226,6 +226,6 @@ def test_legend_url_is_public_and_unsigned():
     url = baron.legend_url("C39-0x0302-0", "Standard-Mercator")
     assert url == (
         "https://static.velocityweather.com/legends"
-        "/C39-0x0302-0/Standard-Mercator/legend.json"
+        "/C39-0x0302-0/Standard-Mercator/geotiff_legend.json"
     )
     assert "ts=" not in url and "sig=" not in url

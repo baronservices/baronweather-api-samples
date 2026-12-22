@@ -186,9 +186,10 @@ def wms_url(
 
 
 def legend_url(product: str, config: str) -> str:
-    """URL for the product's published legend.
+    """URL for the product's color table. Public CDN, no signature.
 
-    Public CDN, no signature. Note this is a different document from the
-    geotiff_legend.json that ../geotiff_fetch uses.
+    Use geotiff_legend.json, not legend.json. Its entry N is the color of
+    grayscale pixel value N. legend.json leaves out the leading transparent
+    entries, so its positions do not match the pixel values.
     """
-    return f"{LEGEND_BASE}/{product}/{config}/legend.json"
+    return f"{LEGEND_BASE}/{product}/{config}/geotiff_legend.json"
