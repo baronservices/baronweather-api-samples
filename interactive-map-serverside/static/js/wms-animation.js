@@ -88,7 +88,10 @@ export function createAnimation(map, { getTable, onChange }) {
       count: request.times.length,
       load: async (i, signal) => {
         const response = await fetch(imageUrl(i), { signal });
-        if (!response.ok) throw new Error(`Frame request failed with ${response.status}.`);
+        if (!response.ok) {
+          const message = `Frame request failed with ${response.status}.`;
+          throw Object.assign(new Error(message), { status: response.status });
+        }
         return response.blob();
       },
       onChange: frameSettled,

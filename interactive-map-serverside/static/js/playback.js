@@ -4,6 +4,7 @@
 // loaded or failed is "settled".
 
 const FRAMES_BEFORE_START = 10;
+const RETRY_WAITS = [500, 1000, 2000]; // In milliseconds, one for each retry.
 
 /** Playback can start when the next 10 frames are settled and one is good. */
 export function canStart(states, from = 0) {
@@ -29,28 +30,48 @@ export function nextPlayable(states, i) {
  *
  * A browser opens about 6 connections to one server. With 4 for the frames,
  * the basemap and the point query can still get a reply.
+ *
+ * A frame that fails loads again, up to 3 times. It stays 'empty' until then,
+ * and the other frames continue during the wait.
  */
 export function createFrameLoader({ count, load, onChange, concurrency = 4 }) {
   const states = Array(count).fill('empty');
   const blobs = Array(count).fill(null);
+  const retries = Array(count).fill(0);
   const controller = new AbortController();
   const { signal } = controller;
   let queue = [];
+  let active = 0;
 
-  async function loadNext() {
-    if (signal.aborted || !queue.length) return;
-    const i = queue.shift();
+  function loadMore() {
+    while (!signal.aborted && active < concurrency && queue.length) loadFrame(queue.shift());
+  }
+
+  async function loadFrame(i) {
+    active++;
     let blob = null;
+    let again = false;
     try {
       blob = await load(i, signal);
-    } catch {
-      // The state shows the failure. The other frames continue.
+    } catch (error) {
+      // A 4xx status means that the same request will always fail.
+      const refused = error.status >= 400 && error.status < 500;
+      again = !refused && retries[i] < RETRY_WAITS.length;
     }
+    active--;
     if (signal.aborted) return;
-    blobs[i] = blob;
-    states[i] = blob ? 'loaded' : 'failed';
-    onChange(i);
-    loadNext();
+
+    if (again) {
+      setTimeout(() => {
+        queue.unshift(i);
+        loadMore();
+      }, RETRY_WAITS[retries[i]++]);
+    } else {
+      blobs[i] = blob;
+      states[i] = blob ? 'loaded' : 'failed';
+      onChange(i);
+    }
+    loadMore();
   }
 
   return {
@@ -59,7 +80,7 @@ export function createFrameLoader({ count, load, onChange, concurrency = 4 }) {
     /** Load from one frame to the end, then the frames before it. */
     start(from) {
       queue = Array.from({ length: count }, (_, i) => (from + i) % count);
-      for (let i = 0; i < concurrency; i++) loadNext();
+      loadMore();
     },
     cancel: () => controller.abort(),
   };
