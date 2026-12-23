@@ -15,10 +15,10 @@ tests. Read that README before you run the sample.
 | [`current-conditions`](current-conditions) | Prints the current conditions for a latitude and a longitude. | Python 3, standard library only |
 | [`geotiff_fetch`](geotiff_fetch) | Fetches one GeoTIFF and writes a copy that holds the legend palette inside the file. | Python 3.9+, `requests`, `tenacity`. GDAL and `numpy` for the coloured copy |
 | [`interactive-map`](interactive-map) | Shows three raster products on a MapLibre map through TMS or WMS. The browser holds the secret. Local demonstration only. | A browser, `python3 -m http.server` |
-| [`interactive-map-serverside`](interactive-map-serverside) | Shows the same map. A FastAPI server holds the secret, signs the requests, and sends the images to the browser. Local demonstration only. | Python 3.10+ |
+| [`interactive-map-serverside`](interactive-map-serverside) | Shows four products on a Baron basemap. It has past times, animation, point query, and a palette editor for grayscale data. A FastAPI server holds the secret and signs the requests. Local demonstration only. | Python 3.10+ |
 | [`sigwx-client`](sigwx-client) | Draws the SIGWX (significant weather) feeds as WAFC-style aviation charts. Makes PNG chart images from a JSON job file. Also shows an interactive chart in a local web page. | Node.js 22.4+, Google Chrome. No packages to install |
 
-`interactive-map` and `interactive-map-serverside` are a pair. Compare them to see where the secret goes.
+`interactive-map` and `interactive-map-serverside` are a pair. Compare `baron.js` and `baron.py` to see where the secret goes.
 
 `basemap` and `sigwx-client` run on Node.js. They do not need `npm install`.
 
@@ -76,7 +76,7 @@ Each request sends `ts` and `sig` as query parameters. A signature is valid for 
 | `baron_alert_geometry` | `python3 selftest.py` |
 | `bgg-forecast` | `python3 qa_selftest.py --reference download` |
 | `geotiff_fetch` | `python3 selftest.py` |
-| `interactive-map-serverside` | `pytest`, in the virtual environment that `run.sh` makes |
+| `interactive-map-serverside` | `pytest`, in the virtual environment that `run.sh` makes, and `node --test tests/js/` |
 | `sigwx-client` | `npm test` |
 
 Run each command from its sample folder. The `bgg-forecast` test needs a folder of downloaded BGG
