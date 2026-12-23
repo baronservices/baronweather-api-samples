@@ -71,7 +71,7 @@ function setStatus(text, isError = false) {
 
 const legends = new Map();
 
-/** The published color table. Null if the product has none. */
+/** The published color table. */
 async function getEntries({ product, config }) {
   if (!legends.has(product)) {
     const legend = await fetchJson(`/api/legend/${product}/${config}`);
@@ -96,9 +96,13 @@ async function refresh({ play = false } = {}) {
   setStatus('Loading');
 
   try {
-    const entries = await getEntries(product);
+    const entries = await getEntries(product).catch((error) => {
+      // Standard images have their colors, so they need no color table.
+      if (state.grayscale) throw error;
+      return null;
+    });
     if (mine !== generation) return;
-    if (state.entries !== entries) {
+    if (entries && state.entries !== entries) {
       state.entries = entries;
       state.palette = builtIns(product.product, entries)[0];
       showPalettes();
@@ -132,7 +136,14 @@ async function refresh({ play = false } = {}) {
 function draw(startIndex = 0) {
   failureShown = false;
   drawSkipped = !styleReady;
-  if (drawSkipped) return;
+  if (drawSkipped) {
+    // Without a basemap, Play cannot start. Do not show "Loading".
+    if (basemapError) {
+      playWanted = false;
+      timeBar.clear(state.view);
+    }
+    return;
+  }
   const { product: { product, config }, grayscale, time, times } = state;
   if (state.view === 'static' && time) {
     showTms(map, { product, config, time, grayscale });
@@ -162,7 +173,8 @@ function pressPlay() {
 /** Calculate the colors again, and show them. */
 function updateTable() {
   const { grayscale, palette, entries } = state;
-  table = grayscale ? tableFor(palette, entries) : publishedTable(entries);
+  if (!entries) table = null;
+  else table = grayscale ? tableFor(palette, entries) : publishedTable(entries);
   legend.show(state.product.label, table, entries);
   pointQuery.repaint();
 }
@@ -227,7 +239,11 @@ function selectVersion(grayscale) {
   $('palette-field').hidden = !grayscale;
   // Standard hides the editor, but keeps the edits.
   $('editor').classList.toggle('standard', !grayscale);
-  if (!state.entries) return;
+  if (!state.entries) {
+    // Grayscale needs the color table, so ask for it again.
+    refresh({ play: playWanted || animation.isPlaying() });
+    return;
+  }
   updateTable();
   if (!loading) redraw();
 }
@@ -344,13 +360,16 @@ async function start() {
   }
 
   map = createMap('map', $('basemap').value, config);
-  animation = createAnimation(map, { getTable: () => table, onChange: onAnimation });
+  animation = createAnimation(map, {
+    getTable: () => table, isStyleReady: () => styleReady, onChange: onAnimation,
+  });
   registerIndexTiles(() => table);
   pointQuery = createPointQuery(map, {
     getState: () => ({
       product: state.product,
       time: state.view === 'static' ? state.time : animation.currentTime(),
       table,
+      published: state.entries && publishedTable(state.entries),
     }),
     onQuery: () => animation.pause(),
   });
@@ -361,16 +380,21 @@ async function start() {
       showPalettes();
       repaint();
     },
-    onSaved: (palette) => {
+    onSaved: (palette, isActive) => {
       state.savedPalettes = [...state.savedPalettes.filter((p) => p.id !== palette.id), palette];
       // The product can change while the server saves.
       if (palette.product !== state.product.product || !state.entries) return;
-      state.palette = beforeEdit = palette;
+      if (isActive) state.palette = beforeEdit = palette;
+      else if (!editor.isOpen() && state.palette.id === palette.id) state.palette = palette;
       showPalettes();
+      repaint();
     },
     onDeleted: (id) => {
       state.savedPalettes = state.savedPalettes.filter((p) => p.id !== id);
-      selectPalette('published');
+      if (!state.entries) return; // A new product is loading.
+      // The user can select another palette while the server deletes.
+      if (state.palette.id === id) selectPalette('published');
+      else showPalettes();
     },
     onClose: toggleEditor,
   });
@@ -384,7 +408,9 @@ async function start() {
   // A new style has no weather layer, so add it again.
   map.on('style.load', () => {
     styleReady = true;
+    const isErrorShown = basemapError && $('status').textContent === basemapError;
     basemapError = '';
+    if (isErrorShown) setStatus('');
     if (drawSkipped || state.view === 'static') redraw();
     else animation.attach();
   });

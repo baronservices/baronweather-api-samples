@@ -44,6 +44,7 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
   let selected = 0;
   let approximate = false;
   let edited = false;
+  let session = 0; // Each open and close gets a number. A late reply has an old one.
 
   addRadios(element.querySelector('#palette-mode'), [['linear', 'Smooth'], ['step', 'Steps']], 'linear',
     (mode) => change({ mode }));
@@ -241,12 +242,12 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
   async function save(wanted) {
     const problem = checkImport(wanted, wanted.product, entries);
     if (problem) throw new Error(problem);
-    const before = entries;
+    const mine = session;
     element.inert = true; // No edits until the server answers.
     const saved = await savePalette(wanted).finally(() => { element.inert = false; });
-    onSaved(saved);
-    // The user can close the editor or change the product during the save.
-    if (element.hidden || entries !== before) return '';
+    // The user can close the editor or open another palette during the save.
+    onSaved(saved, mine === session);
+    if (mine !== session) return '';
     palette = saved;
     edited = false;
     approximate = false;
@@ -262,8 +263,10 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
   ui.delete.onclick = () => run(async () => {
     if (!confirm(`Delete the palette "${palette.name}" from the server?`)) return '';
     const { id } = palette;
-    await deletePalette(id);
-    edited = false;
+    const mine = session;
+    element.inert = true; // No edits until the server answers.
+    await deletePalette(id).finally(() => { element.inert = false; });
+    if (mine === session) edited = false;
     onDeleted(id);
     return '';
   });
@@ -299,6 +302,7 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
   return {
     /** Edit a palette. A built-in palette stays as it is: edit a copy. */
     open(original, newEntries) {
+      session += 1;
       entries = newEntries;
       range = dataRange(entries);
       selected = 0;
@@ -316,6 +320,7 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
       onChange(palette);
     },
     close() {
+      session += 1;
       picker.close();
       element.hidden = true;
       edited = false;

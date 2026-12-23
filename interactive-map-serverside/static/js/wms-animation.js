@@ -20,7 +20,7 @@ const WAIT_AFTER_MOVE = 500;
  * { index, times, states, playing, waiting, failed, onMap, crossesAntimeridian }.
  * `onMap` is false while the wanted frame loads.
  */
-export function createAnimation(map, { getTable, onChange }) {
+export function createAnimation(map, { getTable, isStyleReady, onChange }) {
   let request = null; // { product, config, times, grayscale }
   let view = null;
   let loader = null;
@@ -142,6 +142,15 @@ export function createAnimation(map, { getTable, onChange }) {
     } catch {
       if (from === loader) {
         loader.states[i] = 'failed';
+        if (i === index) {
+          // Do not show the old image with the new time. During playback, stay
+          // on the old frame. If not, frameSettled() shows the next good one.
+          if (isPlayback && shown !== null) index = shown;
+          else {
+            shown = null;
+            detach();
+          }
+        }
         frameSettled();
       }
       return;
@@ -197,8 +206,12 @@ export function createAnimation(map, { getTable, onChange }) {
     map.triggerRepaint();
   }
 
-  /** Put the present frame on the map. Also used after a basemap change. */
+  /**
+   * Put the present frame on the map. Also used after a basemap change.
+   * MapLibre refuses a new layer while a style loads.
+   */
   function attach() {
+    if (!isStyleReady()) return;
     detach();
     if (!canvas || !view || shown === null) return;
     map.addSource(ID, {

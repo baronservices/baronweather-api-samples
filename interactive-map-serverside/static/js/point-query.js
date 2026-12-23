@@ -49,10 +49,13 @@ export function createPointQuery(map, { getState, onQuery }) {
         ? [make('strong', { textContent: 'No data here' })]
         : [make('strong', { textContent: `${answer.value} ${answer.units ?? ''}` })];
     }
-    const color = getState().table.slice(answer * 4, answer * 4 + 4);
-    if (color[3] === 0) return [make('strong', { textContent: 'No data here' })];
+    // The published colors show where there is no data. The user's own palette
+    // can make an index with data transparent.
+    const { published, table } = getState();
+    if (published?.[answer * 4 + 3] === 0) return [make('strong', { textContent: 'No data here' })];
+    const [red, green, blue, alpha] = table?.slice(answer * 4, answer * 4 + 4) ?? [0, 0, 0, 0];
     const swatch = make('i', { className: 'swatch' });
-    swatch.style.setProperty('--color', `rgb(${color[0]} ${color[1]} ${color[2]} / ${color[3] / 255})`);
+    swatch.style.setProperty('--color', `rgb(${red} ${green} ${blue} / ${alpha / 255})`);
     return [
       make('strong', {}, swatch, String(answer)),
       make('p', { textContent: 'Pixel index, not a physical value' }),

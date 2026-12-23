@@ -57,10 +57,16 @@ export function createLegend(element, { onClose }) {
   new ResizeObserver(arrange).observe(area);
 
   return {
-    /** Show the colors that are on the map now. */
+    /** Show the colors that are on the map now. No entries: no color table. */
     show(name, table, entries) {
-      const range = dataRange(entries);
       title.textContent = name;
+      strip.hidden = !entries;
+      if (!entries) {
+        labels.textContent = 'No color table';
+        arrange();
+        return;
+      }
+      const range = dataRange(entries);
       drawStrip(strip, table, range);
 
       const ticks = spread(range, 5).filter((index) => valueAt(entries, index));
