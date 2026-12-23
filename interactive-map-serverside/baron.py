@@ -86,6 +86,8 @@ def signed_params() -> dict:
     straight to httpx as params= and let httpx encode it. Encoding the "="
     yourself produces "%253D" and a 403 that looks like a wrong secret.
     """
+    if _secret is None:
+        raise RuntimeError("Call load_credentials() first.")
     ts = int(time())
     digest = hmac.new(
         _secret.encode(), f"{_key}:{ts}".encode(), hashlib.sha1

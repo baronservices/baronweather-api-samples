@@ -13,17 +13,14 @@ import logging
 import os
 import re
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 log = logging.getLogger("baron-map.palettes")
 
 FOLDER = Path(__file__).resolve().parent / "palettes"
-
-FIELDS = {"version", "name", "product", "mode", "stops"}
-MODES = ("step", "linear")
-MAX_STOPS = 255
-MAX_NAME = 60
-COLOR = re.compile(r"\A#[0-9a-fA-F]{8}\Z")
 ID = re.compile(r"\A[0-9a-f]{32}\Z")
 
 
@@ -31,78 +28,74 @@ class StorageError(Exception):
     """A palette file could not be written or deleted."""
 
 
-def validate(data: object, products: set[str] | None = None) -> dict:
-    """Return the palette, or raise ValueError with a reason for the user."""
-    if not isinstance(data, dict):
-        raise ValueError("A palette must be a JSON object.")
-    if unknown := sorted(set(data) - FIELDS):
-        raise ValueError(f"Unknown field: {unknown[0]!a}.")
-    if missing := sorted(FIELDS - set(data)):
-        raise ValueError(f"Missing field: {missing[0]}.")
-    # type() and not isinstance(), because True is also an int in Python.
-    if type(data["version"]) is not int or data["version"] != 1:
-        raise ValueError("The version must be 1.")
-    check_name(data["name"])
-    if not isinstance(data["product"], str):
-        raise ValueError("The product must be text.")
-    if products is not None and data["product"] not in products:
-        raise ValueError("Unknown product.")
-    if data["mode"] not in MODES:
-        raise ValueError('The mode must be "step" or "linear".')
-    check_stops(data["stops"])
-    return data
+class Model(BaseModel):
+    """Refuse unknown fields, and do not convert types, such as "1" to 1."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
 
 
-def check_name(name: object) -> None:
-    if not isinstance(name, str) or not name.strip() or len(name) > MAX_NAME:
-        raise ValueError(f"The name must have 1 to {MAX_NAME} characters.")
-    try:
-        name.encode()
-    except UnicodeEncodeError:
-        raise ValueError("The name has a character that is not valid.")
+class Stop(Model):
+    """The color of one grayscale pixel value."""
+
+    index: int = Field(ge=1, le=255)
+    color: str = Field(pattern=r"^#[0-9a-fA-F]{8}$")
 
 
-def check_stops(stops: object) -> None:
-    if not isinstance(stops, list) or not 1 <= len(stops) <= MAX_STOPS:
-        raise ValueError(f"The stops must be a list of 1 to {MAX_STOPS} items.")
-    last = 0
-    for stop in stops:
-        if not isinstance(stop, dict) or set(stop) != {"index", "color"}:
-            raise ValueError("Each stop must have an index and a color.")
-        index, color = stop["index"], stop["color"]
-        if type(index) is not int or not 1 <= index <= 255:
-            raise ValueError("Each index must be a whole number from 1 to 255.")
-        if index <= last:
+class Palette(Model):
+    """A palette, as the browser sends it."""
+
+    # Not Literal[1], which also accepts true and 1.0.
+    version: int = Field(ge=1, le=1)
+    # The pattern refuses a name that has only spaces.
+    name: str = Field(max_length=60, pattern=r"\S")
+    product: str
+    mode: Literal["step", "linear"]
+    stops: list[Stop] = Field(min_length=1, max_length=255)
+
+    @field_validator("stops")
+    @classmethod
+    def in_order(cls, stops: list[Stop]) -> list[Stop]:
+        indexes = [stop.index for stop in stops]
+        if indexes != sorted(set(indexes)):
             raise ValueError("The stops must be in order, with no index twice.")
-        if not isinstance(color, str) or not COLOR.match(color):
-            raise ValueError("Each color must look like #rrggbbaa.")
-        last = index
+        return stops
 
 
-def list_all() -> list[dict]:
+class SavedPalette(Palette):
+    """A palette with the id that the server gave it."""
+
+    id: str
+
+
+def list_all() -> list[SavedPalette]:
     """Every saved palette, by name. A damaged file is skipped."""
     found = []
     for file in FOLDER.glob("*.json"):
         if not ID.match(file.stem):
             continue
         try:
-            palette = validate(json.loads(file.read_text(encoding="utf-8")))
+            data = json.loads(file.read_text(encoding="utf-8"))
+            palette = Palette.model_validate(data)
         except (OSError, ValueError, RecursionError):
             log.warning("Skipped a palette file that is not readable: %s", file.name)
             continue
-        found.append({"id": file.stem, **palette})
-    return sorted(found, key=lambda palette: (palette["name"].lower(), palette["id"]))
+        found.append(with_id(file.stem, palette))
+    return sorted(found, key=lambda palette: (palette.name.lower(), palette.id))
 
 
-def create(data: dict) -> dict:
-    """Save a checked palette under a new id."""
-    return write(uuid4().hex, data)
+def with_id(palette_id: str, palette: Palette) -> SavedPalette:
+    return SavedPalette(id=palette_id, **palette.model_dump())
 
 
-def replace(palette_id: str, data: dict) -> dict:
+def create(palette: Palette) -> SavedPalette:
+    """Save a palette under a new id."""
+    return write(uuid4().hex, palette)
+
+
+def replace(palette_id: str, palette: Palette) -> SavedPalette:
     """Replace a saved palette. Raises KeyError if the id is unknown."""
     path_of(palette_id)
-    return write(palette_id, data)
+    return write(palette_id, palette)
 
 
 def delete(palette_id: str) -> None:
@@ -121,14 +114,14 @@ def path_of(palette_id: str) -> Path:
     return path
 
 
-def write(palette_id: str, data: dict) -> dict:
+def write(palette_id: str, palette: Palette) -> SavedPalette:
     """Write to a temporary file first, so a failure keeps the old palette."""
     temporary = FOLDER / f"{palette_id}.{uuid4().hex}.tmp"
     try:
         FOLDER.mkdir(exist_ok=True)
-        temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        temporary.write_text(palette.model_dump_json(indent=2), encoding="utf-8")
         os.replace(temporary, FOLDER / f"{palette_id}.json")
     except OSError as error:
         temporary.unlink(missing_ok=True)
         raise StorageError from error
-    return {"id": palette_id, **data}
+    return with_id(palette_id, palette)

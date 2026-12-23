@@ -75,6 +75,11 @@ def stops(*items):
     ({"name": 5}, "name"),
     ({"name": "\ud800"}, "name"),
     ({"extra": 1}, "extra"),
+    ({"\ud800": 1}, "string"),
+    ({"stops": [{"index": 1, "color": "#000000ff", "\ud800": 1}]}, "stops"),
+    ({"version": 1.0}, "version"),
+    ({"stops": stops(("1", "#000000ff"))}, "index"),
+    ({"stops": [{"index": 1, "color": "#000000ff", "note": "x"}]}, "note"),
 ])
 def test_a_bad_palette_is_400_with_a_reason(client, folder, change, word):
     body = json.dumps({**GOOD, **change})
@@ -88,6 +93,18 @@ def test_a_bad_palette_is_400_with_a_reason(client, folder, change, word):
 def test_a_body_that_is_not_a_palette_is_400(client, body):
     response = client.post(URL, content=body, headers={"content-type": "application/json"})
     assert response.status_code == 400
+
+
+def test_a_bad_palette_names_the_field_and_not_the_value(client):
+    body = {**GOOD, "stops": stops((1, "PRIVATE"))}
+    detail = client.post(URL, json=body).json()["detail"]
+    assert detail.startswith("stops.0.color: ")
+    assert "PRIVATE" not in detail
+
+
+def test_the_api_description_includes_the_palette_model(client):
+    schemas = client.get("/openapi.json").json()["components"]["schemas"]
+    assert {"Stop", "SavedPalette"} <= set(schemas)
 
 
 def test_a_large_body_is_413(client):

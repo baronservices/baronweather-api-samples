@@ -14,12 +14,13 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
 
 import baron
 import instances
@@ -560,8 +561,12 @@ async def point(
 MAX_PALETTE_BYTES = 64 * 1024
 
 
-async def read_palette(request: Request) -> dict:
-    """Read and check the palette in a request body."""
+async def read_palette(request: Request) -> palettes.Palette:
+    """Read and check the palette in a request body.
+
+    FastAPI can do this for a parameter of type Palette. This function also
+    limits the size, and gives an error as one sentence that the page shows.
+    """
     # Another website can send a form or plain text to this server without a
     # browser check, but not JSON. So accept only JSON.
     if request.headers.get("content-type", "").split(";")[0] != "application/json":
@@ -576,10 +581,19 @@ async def read_palette(request: Request) -> dict:
     except (ValueError, RecursionError):
         raise HTTPException(status_code=400, detail="The body is not valid JSON.")
     try:
-        return palettes.validate(data, {str(entry["product"]) for entry in PRODUCTS})
-    except ValueError as error:
-        # These messages come from palettes.py and contain no server data.
-        raise HTTPException(status_code=400, detail=str(error))
+        palette = palettes.Palette.model_validate(data)
+    except ValidationError as error:
+        # Name the field and the rule, for example "stops.0.index: Input ...".
+        first = error.errors()[0]
+        field = ".".join(str(part) for part in first["loc"])
+        detail = f"{field}: {first['msg']}" if field else first["msg"]
+        raise HTTPException(status_code=400, detail=detail)
+    if palette.product not in {entry["product"] for entry in PRODUCTS}:
+        raise HTTPException(status_code=400, detail="Unknown product.")
+    return palette
+
+
+CheckedPalette = Annotated[palettes.Palette, Depends(read_palette)]
 
 
 @app.exception_handler(palettes.StorageError)
@@ -589,23 +603,22 @@ async def palette_not_saved(request: Request, error: Exception) -> JSONResponse:
 
 
 @app.get("/api/palettes")
-def list_palettes() -> dict:
+def list_palettes() -> dict[str, list[palettes.SavedPalette]]:
     """Every palette saved on this server."""
     return {"palettes": palettes.list_all()}
 
 
 @app.post("/api/palettes", status_code=201)
-async def create_palette(request: Request) -> dict:
+def create_palette(palette: CheckedPalette) -> palettes.SavedPalette:
     """Save a new palette. The server makes the id."""
-    return palettes.create(await read_palette(request))
+    return palettes.create(palette)
 
 
 @app.put("/api/palettes/{palette_id}")
-async def replace_palette(palette_id: str, request: Request) -> dict:
+def replace_palette(palette_id: str, palette: CheckedPalette) -> palettes.SavedPalette:
     """Replace a saved palette."""
-    data = await read_palette(request)
     try:
-        return palettes.replace(palette_id, data)
+        return palettes.replace(palette_id, palette)
     except KeyError:
         raise HTTPException(status_code=404, detail="Unknown palette.")
 

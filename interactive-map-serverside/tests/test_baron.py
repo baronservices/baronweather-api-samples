@@ -229,3 +229,9 @@ def test_legend_url_is_public_and_unsigned():
         "/north-american-radar/Standard-Mercator/geotiff_legend.json"
     )
     assert "ts=" not in url and "sig=" not in url
+
+
+def test_signing_without_credentials_gives_a_clear_error(monkeypatch):
+    monkeypatch.setattr(baron, "_secret", None)
+    with pytest.raises(RuntimeError, match="load_credentials"):
+        baron.signed_params()
