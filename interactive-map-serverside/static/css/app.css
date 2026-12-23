@@ -36,7 +36,7 @@ h2 { font-size: 14px; font-weight: 700; }
 
 /* --- Buttons and fields --- */
 button, select, input { font: inherit; color: inherit; }
-button, select, input[type="text"], input[type="time"] {
+button, select, input[type="text"], input[type="number"], input[type="time"] {
   min-height: 34px; padding: 5px 12px; white-space: nowrap;
   background-color: var(--field); border: 1px solid var(--line); border-radius: var(--radius);
 }
@@ -169,7 +169,11 @@ button.icon svg { stroke: currentColor; stroke-width: 2; fill: none; }
 #editor h3 { font-size: 14px; font-weight: 700; margin-bottom: 6px; }
 #editor section { padding-top: 10px; border-top: 1px solid var(--line); }
 /* Save stays visible while the rest scrolls. */
-#editor section:last-child { position: sticky; bottom: -20px; margin-bottom: -20px; padding-bottom: 20px; background: var(--panel); }
+#editor section:has([data-id="save"]) { position: sticky; z-index: 2; bottom: 0; background: var(--panel); box-shadow: 0 0 0 20px var(--panel); clip-path: inset(0 -20px -20px); }
+/* In a short window, it would cover the colors. */
+@media (max-height: 760px) {
+  #editor section:has([data-id="save"]) { position: static; }
+}
 .stack { display: grid; gap: 4px; font-weight: 600; }
 .stack input { font-weight: 400; min-width: 0; }
 .wrap { flex-wrap: wrap; }
@@ -185,19 +189,42 @@ label.inline input { flex: 1; min-width: 0; font-weight: 400; }
 .color-handle {
   position: absolute; top: 57px; width: 20px; height: 26px; margin-left: -10px;
   background: var(--color); border: 2px solid var(--ink); border-radius: var(--radius);
-  box-shadow: inset 0 0 0 1px #fff; cursor: ew-resize; touch-action: none;
+  box-shadow: inset 0 0 0 1px #fff; cursor: pointer; touch-action: none;
 }
 .color-handle.selected { z-index: 1; height: 30px; outline: 2px solid var(--ink); outline-offset: 1px; }
 .color-handle:focus-visible { outline-width: 4px; }
 .color-handle span { position: absolute; white-space: nowrap; top: 28px; left: 50%; transform: translateX(-50%); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
 .color-handle.selected span { top: 30px; }
-#editor input[type="color"] { width: 64px; height: 36px; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--field); cursor: pointer; }
-#editor [data-id="hex"] { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
-#editor section .stack { margin-top: 12px; }
 .cells .strip { height: 28px; }
 .cells .labels { font-size: 12px; }
 #editor [data-id="message"]:empty { display: none; }
 #editor [data-id="message"] { margin-bottom: 10px; }
+
+/* --- Color picker --- */
+.picker {
+  position: fixed; margin: 0; padding: 6px 14px 14px; width: 310px; color: inherit;
+  background: var(--panel); border: 1px solid var(--ink); border-radius: var(--radius);
+  box-shadow: 0 6px 18px rgb(0 0 0 / .3);
+}
+.picker:popover-open { display: grid; gap: 10px; }
+#editor .picker header { grid-area: auto; margin-right: -8px; }
+#editor .picker h3 { margin: 0; }
+.picker .colors { display: flex; justify-content: space-between; gap: 18px; }
+/* From the top layer down: the brightness, white in the center, and the hues. */
+.wheel {
+  position: relative; flex: none; width: 160px; height: 160px; border-radius: 50%; cursor: crosshair; touch-action: none;
+  background:
+    linear-gradient(rgb(0 0 0 / var(--dark)) 0 0),
+    radial-gradient(closest-side, #fff, rgb(255 255 255 / 0)),
+    conic-gradient(from 90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+.wheel i {
+  position: absolute; left: var(--x); top: var(--y); width: 16px; height: 16px; margin: -8px; border-radius: 50%;
+  background: var(--color); border: 2px solid var(--ink); box-shadow: inset 0 0 0 1px #fff, 0 0 0 1px #fff;
+}
+.picker .fields { flex: 1; display: grid; align-content: space-between; font-variant-numeric: tabular-nums; }
+.picker .fields label { display: grid; grid-template-columns: 30px 1fr; align-items: center; font-weight: 600; }
+.picker .fields input { min-width: 0; padding-inline: 8px; font-weight: 400; }
 
 /* --- Point query --- */
 .maplibregl-popup-content {

@@ -1,6 +1,7 @@
 // The palette editor. The user sets a few colors on a gradient bar, and the
 // app calculates the color of each index between them.
 
+import { createColorPicker } from './color-picker.js';
 import { addRadios, closeButton, drawStrip, make, selectRadio, spread } from './dom.js';
 import {
   addStop, checkImport, dataRange, deletePalette, editableCopy, exactCopy, isSaved,
@@ -9,26 +10,17 @@ import {
 
 const MAX_FILE_BYTES = 64 * 1024;
 const LABEL_WIDTH = 38;
+const DRAG_START = 3; // A shorter move, in pixels, is a click.
 
 export function createEditor(element, { onChange, onSaved, onDeleted, onClose }) {
   element.innerHTML = `
     <header><h2>Palette editor</h2><span data-id="close-place"></span></header>
     <label class="inline">Name <input type="text" data-id="name" maxlength="60"></label>
-    <p>Drag a handle to move a color. Click the bar to add one.</p>
+    <p>Click a color to change it, or drag it to move it. Click the bar to add a color.</p>
     <div data-id="gradient" class="gradient"><div data-id="bar" class="bar"></div><div data-id="handles"></div></div>
     <div id="palette-mode" class="segments" role="radiogroup" aria-label="Blend"></div>
     <p data-id="approximate" class="inline" hidden>This copy is approximate.
       <button data-id="exact">Use exact steps</button></p>
-    <section>
-      <h3 data-id="selected"></h3>
-      <div class="pair">
-        <input type="color" data-id="color" aria-label="Color">
-        <input type="text" data-id="hex" aria-label="Color code" maxlength="7" spellcheck="false">
-        <button data-id="remove">Delete color</button>
-      </div>
-      <label class="stack"><span data-id="opacity-text"></span>
-        <input type="range" data-id="opacity" min="0" max="255"></label>
-    </section>
     <section><h3>Colors by pixel index</h3><div data-id="cells" class="cells"></div></section>
     <section>
       <p data-id="message" role="status"></p>
@@ -43,6 +35,8 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
   for (const part of element.querySelectorAll('[data-id]')) ui[part.dataset.id] = part;
 
   ui['close-place'].replaceWith(closeButton('Close the editor', onClose));
+
+  const picker = createColorPicker(element, { onChange: setColor, onRemove: removeSelected });
 
   let palette = null;
   let entries = null;
@@ -74,13 +68,11 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
     ui.bar.style.setProperty('--gradient', gradient(stops, mode));
     renderHandles(stops);
 
-    ui.selected.textContent = `Selected color: ${describe(stop.index)}`;
-    ui.color.value = stop.color.slice(0, 7);
-    if (ui.hex !== document.activeElement) ui.hex.value = stop.color.slice(0, 7);
-    const opacity = parseInt(stop.color.slice(7), 16);
-    ui.opacity.value = opacity;
-    ui['opacity-text'].textContent = `Opacity: ${Math.round(opacity / 2.55)}%`;
-    ui.remove.disabled = stops.length === 1;
+    picker.update({
+      title: `Color at ${describe(stop.index)}`,
+      color: stop.color,
+      canRemove: stops.length > 1,
+    });
 
     ui.approximate.hidden = !approximate;
     ui.exact.hidden = !exactCopy(entries, palette.product);
@@ -130,6 +122,8 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
     const handle = make('div', { className: 'color-handle', tabIndex: 0 }, make('span'));
     handle.setAttribute('role', 'slider');
     handle.setAttribute('aria-label', `Color ${i + 1}`);
+    handle.setAttribute('aria-haspopup', 'dialog');
+    let dragged = false;
     handle.onfocus = () => select(i);
     handle.onpointerdown = (event) => {
       if (event.button !== 0) return;
@@ -139,13 +133,19 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
       // Keep the distance between the pointer and the handle.
       const box = handle.getBoundingClientRect();
       const offset = event.clientX - (box.left + box.width / 2);
-      handle.onpointermove = (move) => moveHandle(i, indexAt(move.clientX - offset));
+      dragged = false;
+      handle.onpointermove = (move) => {
+        dragged ||= Math.abs(move.clientX - event.clientX) >= DRAG_START;
+        if (dragged) moveHandle(i, indexAt(move.clientX - offset));
+      };
       handle.onpointerup = handle.onpointercancel = () => { handle.onpointermove = null; };
     };
+    handle.onclick = () => { if (!dragged) picker.open(handle); };
     handle.onkeydown = (event) => {
       const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
       if (step) moveHandle(i, palette.stops[i].index + step);
       else if (event.key === 'Delete' || event.key === 'Backspace') removeSelected();
+      else if (event.key === 'Enter' || event.key === ' ') picker.open(handle, { focus: true });
       else return;
       event.preventDefault();
     };
@@ -200,10 +200,8 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
     ui.handles.children[selected].focus();
   }
 
-  function setColor(rgb, opacity = palette.stops[selected].color.slice(7)) {
-    change({
-      stops: palette.stops.map((stop, i) => (i === selected ? { ...stop, color: rgb + opacity } : stop)),
-    });
+  function setColor(color) {
+    change({ stops: palette.stops.map((stop, i) => (i === selected ? { ...stop, color } : stop)) });
   }
 
   ui.bar.onclick = (event) => {
@@ -219,14 +217,6 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
     else change({ stops });
     ui.handles.children[selected].focus();
   };
-  ui.color.oninput = () => setColor(ui.color.value);
-  ui.hex.oninput = () => {
-    if (/^#[0-9a-f]{6}$/i.test(ui.hex.value)) setColor(ui.hex.value.toLowerCase());
-  };
-  ui.hex.onblur = render;
-  ui.opacity.oninput = () =>
-    setColor(palette.stops[selected].color.slice(0, 7), Number(ui.opacity.value).toString(16).padStart(2, '0'));
-  ui.remove.onclick = removeSelected;
   ui.name.oninput = () => change({ name: ui.name.value });
   ui.exact.onclick = () => {
     const { stops, mode } = exactCopy(entries, palette.product);
@@ -326,6 +316,7 @@ export function createEditor(element, { onChange, onSaved, onDeleted, onClose })
       onChange(palette);
     },
     close() {
+      picker.close();
       element.hidden = true;
       edited = false;
     },
