@@ -115,6 +115,18 @@ test('a refused request (4xx) is not sent again', async (t) => {
   assert.deepEqual(loader.states, states('LFL'));
 });
 
+for (const status of [408, 429, 502, undefined]) {
+  test(`a temporary failure (${status ?? 'no answer'}) is sent again`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { calls, loader } = failingLoader({ 1: 1 }, { status });
+    loader.start(0);
+    await tick();
+    await pass(t, 500);
+    assert.deepEqual(calls, [0, 1, 2, 1]);
+    assert.deepEqual(loader.states, states('LLL'));
+  });
+}
+
 test('other frames load while failed frames wait', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { loader } = failingLoader({ 0: 1, 1: 1, 2: 1, 3: 1 }, { count: 9 });

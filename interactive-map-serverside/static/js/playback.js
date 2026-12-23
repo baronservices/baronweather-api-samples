@@ -5,6 +5,7 @@
 
 const FRAMES_BEFORE_START = 10;
 const RETRY_WAITS = [500, 1000, 2000]; // In milliseconds, one for each retry.
+const TEMPORARY = [408, 429]; // Request timeout, and too many requests.
 
 /** Playback can start when the next 10 frames are settled and one is good. */
 export function canStart(states, from = 0) {
@@ -54,8 +55,8 @@ export function createFrameLoader({ count, load, onChange, concurrency = 4 }) {
     try {
       blob = await load(i, signal);
     } catch (error) {
-      // A 4xx status means that the same request will always fail.
-      const refused = error.status >= 400 && error.status < 500;
+      // Most 4xx statuses mean that the same request will always fail.
+      const refused = error.status >= 400 && error.status < 500 && !TEMPORARY.includes(error.status);
       again = !refused && retries[i] < RETRY_WAITS.length;
     }
     active--;
