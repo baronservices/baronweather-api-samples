@@ -11,7 +11,7 @@ import palettes
 GOOD = {
     "version": 1,
     "name": "My radar",
-    "product": "C39-0x0302-0",
+    "product": "north-american-radar",
     "mode": "linear",
     "stops": [{"index": 1, "color": "#00000080"}, {"index": 15, "color": "#ffffffff"}],
 }

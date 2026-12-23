@@ -41,7 +41,7 @@ def test_config_lists_the_four_products(client):
     assert body["zoom"] == 3
     codes = [p["product"] for p in body["products"]]
     assert codes == [
-        "C39-0x0302-0",
+        "north-american-radar",
         "goes-east-fulldisk-hires-ir",
         "glm-lightning-heatmap-5min",
         "C42-0x080C-0",
@@ -80,7 +80,7 @@ def test_the_env_file_is_not_served(client):
 
 # --- /api/instance -----------------------------------------------------------
 
-INSTANCE_PATH = "/api/instance/C39-0x0302-0/Standard-Mercator"
+INSTANCE_PATH = "/api/instance/north-american-radar/Standard-Mercator"
 
 
 def test_instance_returns_the_newest_time(client):
@@ -171,14 +171,14 @@ def test_instance_returns_503_without_credentials(client, monkeypatch):
 # --- /api/tms ----------------------------------------------------------------
 
 TILE_PATH = (
-    "/api/tms/C39-0x0302-0/Standard-Mercator/2026-08-11T16:20:38Z/3/1/2.png"
+    "/api/tms/north-american-radar/Standard-Mercator/2026-08-11T16:20:38Z/3/1/2.png"
 )
 
 
 def test_tile_is_proxied_with_its_bytes_intact(client):
     def handler(request):
         assert "/tms/1.0.0/" in str(request.url)
-        assert "C39-0x0302-0+Standard-Mercator+2026-08-11T16:20:38Z" in str(request.url)
+        assert "north-american-radar+Standard-Mercator+2026-08-11T16:20:38Z" in str(request.url)
         return httpx.Response(
             200, content=b"\x89PNG-tile", headers={"content-type": "image/png"}
         )
@@ -258,7 +258,7 @@ def test_tile_rejects_a_time_with_a_query_string(client):
 
     client.app.state.client = mock_upstream(handler)
     bad_time = quote("T?evil=1", safe="")
-    response = client.get(f"/api/tms/C39-0x0302-0/Standard-Mercator/{bad_time}/3/1/2.png")
+    response = client.get(f"/api/tms/north-american-radar/Standard-Mercator/{bad_time}/3/1/2.png")
     assert response.status_code == 400
     assert calls == []
 
@@ -272,7 +272,7 @@ def test_tile_rejects_a_time_with_a_fragment(client):
 
     client.app.state.client = mock_upstream(handler)
     bad_time = quote("T#evil", safe="")
-    response = client.get(f"/api/tms/C39-0x0302-0/Standard-Mercator/{bad_time}/3/1/2.png")
+    response = client.get(f"/api/tms/north-american-radar/Standard-Mercator/{bad_time}/3/1/2.png")
     assert response.status_code == 400
     assert calls == []
 
@@ -354,7 +354,7 @@ def test_tile_with_a_200_empty_body_is_rejected(client):
 
 # --- /api/wms ----------------------------------------------------------------
 
-WMS_PATH = "/api/wms/C39-0x0302-0/Standard-Mercator"
+WMS_PATH = "/api/wms/north-american-radar/Standard-Mercator"
 WMS_QUERY = {
     "time": "2026-08-11T16:20:38Z",
     "bbox": "-10018754.2,2504688.5,-8766409.9,3757032.8",
@@ -438,7 +438,7 @@ def test_wms_rejects_an_unknown_product(client):
 
 # --- /api/legend -------------------------------------------------------------
 
-LEGEND_PATH = "/api/legend/C39-0x0302-0/Standard-Mercator"
+LEGEND_PATH = "/api/legend/north-american-radar/Standard-Mercator"
 LEGEND_BODY = {"palettes": [{"entries": [{"color": "#a4ffa47f", "value": "5 dBZ"}]}]}
 
 
@@ -550,7 +550,7 @@ def test_legend_works_without_credentials(client, monkeypatch):
 # it received, signature and all.
 LEAKY_ERROR_BODY = (
     b'{"status":403,"echo":"https://api.velocityweather.com/v1/SECRET_KEY'
-    b'/tms/1.0.0/C39-0x0302-0+Standard-Mercator+2026-01-01T00:00:00Z'
+    b'/tms/1.0.0/north-american-radar+Standard-Mercator+2026-01-01T00:00:00Z'
     b'/3/1/2.png?ts=1786549272&sig=27DQTO3VTfThX0wAh12zjDrmCwQ%3D"}'
 )
 
@@ -682,7 +682,7 @@ def test_grayscale_must_be_0_or_1(client):
 
 # --- /api/instance?at= and /api/instances ------------------------------------
 
-PERIOD_PATH = "/api/instances/C39-0x0302-0/Standard-Mercator"
+PERIOD_PATH = "/api/instances/north-american-radar/Standard-Mercator"
 ONE_INSTANCE = [{"time": "2026-08-11T16:20:00Z", "created": "2026-08-11T16:21:00Z"}]
 
 

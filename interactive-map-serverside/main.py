@@ -51,7 +51,7 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 PRODUCTS = [
     {
         "label": "North American Radar",
-        "product": "C39-0x0302-0",
+        "product": "north-american-radar",
         "config": "Standard-Mercator",
         "pointQuery": True,
     },

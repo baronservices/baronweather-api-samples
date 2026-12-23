@@ -5,14 +5,14 @@ import pytest
 
 from test_api import LEAKY_ERROR_BODY, mock_upstream
 
-RADAR = "/api/point/C39-0x0302-0/Standard-Mercator/2026-08-11T16:20:38Z"
+RADAR = "/api/point/north-american-radar/Standard-Mercator/2026-08-11T16:20:38Z"
 PLACE = {"lat": 34.7, "lon": -86.6}
 
 
 def test_point_returns_the_value_and_units(client):
     def handler(request):
         assert request.url.path == (
-            "/v1/demo_key/point/C39-0x0302-0/Standard-Mercator/2026-08-11T16:20:38Z.json")
+            "/v1/demo_key/point/north-american-radar/Standard-Mercator/2026-08-11T16:20:38Z.json")
         assert request.url.params["lat"] == "34.7"
         assert request.url.params["lon"] == "-86.6"
         assert "sig" in request.url.params
@@ -24,8 +24,9 @@ def test_point_returns_the_value_and_units(client):
     assert response.json() == {"value": 35, "units": "dBZ"}
 
 
-def test_an_empty_point_reply_means_no_data(client):
-    client.app.state.client = mock_upstream(lambda request: httpx.Response(200, json={}))
+@pytest.mark.parametrize("reply", [{}, {"text": "Undefined"}])
+def test_a_point_reply_without_a_value_means_no_data(client, reply):
+    client.app.state.client = mock_upstream(lambda request: httpx.Response(200, json=reply))
     assert client.get(RADAR, params=PLACE).json() == {"value": None, "units": None}
 
 
@@ -39,7 +40,7 @@ def test_a_bad_place_is_422(client, place):
 @pytest.mark.parametrize("path, status", [
     ("/api/point/goes-east-fulldisk-hires-ir/Standard-Mercator/2026-08-11T16:20:38Z", 404),
     ("/api/point/nope/Standard-Mercator/2026-08-11T16:20:38Z", 404),
-    ("/api/point/C39-0x0302-0/Standard-Mercator/latest", 400),
+    ("/api/point/north-american-radar/Standard-Mercator/latest", 400),
 ])
 def test_a_refused_point_query_makes_no_upstream_call(client, path, status):
     calls = []

@@ -119,20 +119,20 @@ def credentials(monkeypatch):
 
 
 def test_instance_url_targets_the_tiles_metadata_endpoint(credentials):
-    url = baron.instance_url("C39-0x0302-0", "Standard-Mercator")
+    url = baron.instance_url("north-american-radar", "Standard-Mercator")
     assert url == (
         "https://api.velocityweather.com/v1/demo_key"
-        "/meta/tiles/product-instances/C39-0x0302-0/Standard-Mercator.json"
+        "/meta/tiles/product-instances/north-american-radar/Standard-Mercator.json"
     )
 
 
 def test_tms_url_joins_the_layer_name_with_plus_signs(credentials):
     url = baron.tms_url(
-        "C39-0x0302-0", "Standard-Mercator", "2026-08-11T16:20:38Z", 3, 1, 2
+        "north-american-radar", "Standard-Mercator", "2026-08-11T16:20:38Z", 3, 1, 2
     )
     assert url == (
         "https://api.velocityweather.com/v1/demo_key/tms/1.0.0/"
-        "C39-0x0302-0+Standard-Mercator+2026-08-11T16:20:38Z/3/1/2.png"
+        "north-american-radar+Standard-Mercator+2026-08-11T16:20:38Z/3/1/2.png"
     )
 
 
@@ -141,16 +141,16 @@ def test_tms_url_survives_httpx_without_quoting(credentials):
     # Quoting them to %2B and %3A produces a 404 that looks like a missing
     # product. Verified against httpx 0.28.1 on 2026-08-11.
     url = baron.tms_url(
-        "C39-0x0302-0", "Standard-Mercator", "2026-08-11T16:20:38Z", 3, 1, 2
+        "north-american-radar", "Standard-Mercator", "2026-08-11T16:20:38Z", 3, 1, 2
     )
     sent = str(httpx.Request("GET", url).url)
-    assert "C39-0x0302-0+Standard-Mercator+2026-08-11T16:20:38Z" in sent
+    assert "north-american-radar+Standard-Mercator+2026-08-11T16:20:38Z" in sent
     assert "%2B" not in sent
 
 
 def test_wms_url_carries_the_required_parameters(credentials):
     url, params = baron.wms_url(
-        "C39-0x0302-0",
+        "north-american-radar",
         "Standard-Mercator",
         "2026-08-11T16:20:38Z",
         "-1.0,-2.0,3.0,4.0",
@@ -158,7 +158,7 @@ def test_wms_url_carries_the_required_parameters(credentials):
         600,
     )
     assert url == (
-        "https://api.velocityweather.com/v1/demo_key/wms/C39-0x0302-0/Standard-Mercator"
+        "https://api.velocityweather.com/v1/demo_key/wms/north-american-radar/Standard-Mercator"
     )
     assert params["service"] == "WMS"
     assert params["version"] == "1.3.0"        # 1.1.1 is rejected outright
@@ -223,9 +223,9 @@ def test_valid_instance_time_rejects_dot_segments():
 
 
 def test_legend_url_is_public_and_unsigned():
-    url = baron.legend_url("C39-0x0302-0", "Standard-Mercator")
+    url = baron.legend_url("north-american-radar", "Standard-Mercator")
     assert url == (
         "https://static.velocityweather.com/legends"
-        "/C39-0x0302-0/Standard-Mercator/geotiff_legend.json"
+        "/north-american-radar/Standard-Mercator/geotiff_legend.json"
     )
     assert "ts=" not in url and "sig=" not in url
