@@ -27,8 +27,9 @@ closes that gap in one command.
 
 - Python 3.9+
 - `requests` and `tenacity` — for fetching
-- `GDAL` (osgeo bindings) and `numpy` — for the coloured copy and `--values` only. Imported
-  lazily, so `--no-color` works on a machine without GDAL.
+- `GDAL` (osgeo bindings) and `numpy` — for the coloured copy, `--values`, and `--color-values`
+  only. Imported lazily, so `--no-color` without those two options works on a machine without
+  GDAL.
 
 ## Credentials
 
@@ -132,11 +133,32 @@ python3 baron_geotiff.py --product north-american-radar --output radar.tif --val
 
 - Each index becomes the number in its legend label. The band is Float32 and records the unit.
 - An index without a number becomes NoData (`NaN`). That includes text labels such as `Trace`
-  in the precipitation products; the log names them.
+  in the precipitation products; the log names them. The log also lists visible index values
+  that have no label.
 - The file has no palette, because a TIFF colour table needs integer pixels. Use the coloured
   copy for display and the values file for queries.
 - The legend needs numeric labels. A satellite legend, where every label is `Undefined`, gives
   an error and exit code 2.
+- Each run first deletes the coloured and values files that it will replace, so a failed run does
+  not leave an old one beside a new download.
+
+### Colours and values in one file
+
+`--color-values` writes `<stem>_color_values.tif` with five Float32 bands: red, green, blue,
+alpha (0–255), and the physical value. In QGIS, the layer shows the legend colours and the
+Identify tool gives the value in band 5. Partial alpha is kept too.
+
+```bash
+python3 baron_geotiff.py --product north-american-radar --output radar.tif --color-values
+```
+
+Keep `<stem>_color_values.qml` beside the GeoTIFF. By default QGIS stretches Float32 colour
+bands, which changes the colours; the `.qml` turns that off, and QGIS loads it automatically.
+
+The `.qml` works only in QGIS. Other software can stretch Float32 colours, or expect them in the
+range 0–1. If the colours look wrong there, set the display range of bands 1–3 to 0–255 with no
+stretch, or use `<stem>_color.tif` for display and `<stem>_values.tif` for data. Those two are
+the more portable pair.
 
 ## Arguments
 
@@ -167,8 +189,9 @@ asked for.
 | `--output PATH` | `<product>_<projection>_<time>.tif` | The raw GeoTIFF. The other two files are named from this |
 | `--color-output PATH` | `<stem>_color.tif` | The coloured copy |
 | `--save-legend PATH` | `<stem>_legend.json` | The legend document |
-| `--no-color` | off | Skip the coloured copy. GDAL is then not needed |
+| `--no-color` | off | Skip the coloured copy. GDAL is then not needed, unless `--values` or `--color-values` is used |
 | `--values` | off | Also write `<stem>_values.tif`, a Float32 raster of physical values. Needs GDAL |
+| `--color-values` | off | Also write `<stem>_color_values.tif`, with colours and physical values, and its `.qml`. Needs GDAL |
 | `--qml` | off | Also write a QGIS `.qml` style sidecar |
 
 `<stem>` is `--output` without its `.tif` extension, so `--output` alone relocates the whole
@@ -210,16 +233,20 @@ python3 baron_geotiff.py --product north-american-radar --projection Mask1-Merca
     --palette 2
 ```
 
-To produce all three from one download, fetch once and then re-run against the saved legend.
-Nothing is refetched:
+To produce all three, run once for each palette. Every run downloads the GeoTIFF again, so give
+an exact `--timestamp`; with `latest`, a newer frame can arrive between runs:
 
 ```bash
 python3 baron_geotiff.py --product north-american-radar --projection Mask1-Mercator \
-    --output radar.tif
-python3 baron_geotiff.py --product north-american-radar --projection Mask1-Mercator \
-    --output radar.tif --legend radar_legend.json --palette 1 \
-    --color-output radar_mixed.tif
+    --list-times 1
+
+for palette in 0 1 2; do
+    python3 baron_geotiff.py --product north-american-radar --projection Mask1-Mercator \
+        --timestamp 2026-08-11T04:56:39Z --palette $palette --output radar_$palette.tif
+done
 ```
+
+`--legend radar_0_legend.json` reads a saved legend instead of fetching it.
 
 ## Verifying an output
 
@@ -256,8 +283,8 @@ Offline, no credentials, no network. It builds a synthetic palette-indexed GeoTI
 synthetic legends, then drives the real code against them: both legend shapes, alpha in the
 last two hex digits, `Undefined` exclusion, multi-palette selection, malformed input, the
 colour table and mask reaching the file, pixel identity, the `VALUE_`/`ALPHA_` tags,
-`LEGEND_JSON` round-tripping, the non-Byte and multi-band guards, the physical values, and the
-QML sidecar.
+`LEGEND_JSON` round-tripping, the non-Byte and multi-band guards, the physical values, the exit
+codes and clean-up after a failure, and the QML sidecar.
 
 ## Exit codes
 
@@ -268,8 +295,8 @@ QML sidecar.
 | 2 | The raw GeoTIFF was saved, but the legend, the coloured copy, or the values file failed |
 
 Code 2 is the useful one: a missing GDAL, a legend 404, or a raster that is not 8-bit indexed
-all leave the download in place. Re-run with `--legend` against the saved legend to finish the
-job without refetching.
+all leave the download in place. Correct the cause and run again with the same `--timestamp`; the
+GeoTIFF is downloaded again.
 
 ## Related tools
 

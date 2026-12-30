@@ -21,6 +21,8 @@ untouched it stays queryable by index.
 
 --values adds a fourth file, <stem>_values.tif: a Float32 raster whose pixels are
 the physical values, so a query returns 43.5 dBZ rather than index 153.
+--color-values writes <stem>_color_values.tif, which has those values and the legend
+colours in one five-band file, and a .qml so that QGIS shows the colours unchanged.
 
 Usage:
     # Latest instance, coloured copy and legend written alongside
@@ -687,6 +689,23 @@ def parse_palette(legend, palette_index=0):
 # Palette embedding
 # ============================================================================
 
+def remove_output(path, with_qml=False):
+    """
+    Delete a coloured or values GeoTIFF and what belongs to it, if they exist.
+
+    Args:
+        path (str): The GeoTIFF.
+        with_qml (bool, optional): Also delete the .qml beside it. Leave this off
+            when the run does not write one, because it can be the user's own.
+    """
+    paths = [path, f'{path}.aux.xml']
+    if with_qml:
+        paths.append(f'{stem_of(path)}.qml')
+    for item in paths:
+        if os.path.isfile(item):
+            os.remove(item)
+
+
 def write_colored(raw_path, color_path, legend, palette_index=0, provenance=None):
     """
     Copy a raster and attach the legend to the copy as a native TIFF palette.
@@ -735,7 +754,8 @@ def write_colored(raw_path, color_path, legend, palette_index=0, provenance=None
     Raises:
         ImportError: If GDAL is not installed.
         ValueError: If the raster is not a single-band 8-bit raster, or the legend
-            cannot be parsed. Nothing is left behind in either case.
+            cannot be parsed, or both paths are the same file. Nothing is left
+            behind in any of these cases.
     """
     try:
         import numpy
@@ -768,7 +788,8 @@ def write_colored(raw_path, color_path, legend, palette_index=0, provenance=None
             f"palette indices, so there is nothing to colour."
         )
 
-    shutil.copy2(raw_path, color_path)
+    if os.path.exists(color_path) and os.path.samefile(raw_path, color_path):
+        raise ValueError("The coloured copy and the raw GeoTIFF have the same path")
 
     # Keep the mask inside the TIFF rather than beside it as a .msk sidecar.
     gdal.SetConfigOption('GDAL_TIFF_INTERNAL_MASK', 'YES')
@@ -777,6 +798,7 @@ def write_colored(raw_path, color_path, legend, palette_index=0, provenance=None
     partial = sorted(index for index, rgba in colors.items() if 0 < rgba[3] < 255)
 
     try:
+        shutil.copy2(raw_path, color_path)
         dataset = gdal.Open(color_path, gdal.GA_Update)
         band = dataset.GetRasterBand(1)
 
@@ -812,10 +834,11 @@ def write_colored(raw_path, color_path, legend, palette_index=0, provenance=None
         dataset.FlushCache()
         band = None
         dataset = None
-    except Exception:
-        # A half-written palette is worse than no coloured file at all.
-        if os.path.exists(color_path):
-            os.remove(color_path)
+    except BaseException:
+        # A half-written palette is worse than no coloured file at all. Close the
+        # file first, because Windows does not delete an open file.
+        band = dataset = None
+        remove_output(color_path)
         raise
 
     logging.info(
@@ -834,6 +857,13 @@ def write_colored(raw_path, color_path, legend, palette_index=0, provenance=None
             f"are in the ALPHA_<index> tags and in the legend; use --qml if you "
             f"need QGIS to honour them when rendering."
         )
+
+
+# A unit such as dBZ, %, °C, mm/hr, or kg/m^2. Strict on purpose: the tail of a number
+# format this script does not read (1,000, 1/4, 1e3, 5–10) must not pass as a unit.
+_UNIT_PART = r'(?:[^\W\d_]|[°%"])+(?:\^?-?\d)?'
+VALUE_LABEL = re.compile(
+    rf'([-+]?\d+(?:\.\d+)?)(?:\s*(?![eE][-+]?\d)({_UNIT_PART}(?:/{_UNIT_PART})*))?')
 
 
 def parse_values(labels):
@@ -859,7 +889,7 @@ def parse_values(labels):
     skipped = {}
 
     for index, label in labels.items():
-        match = re.fullmatch(r'([-+]?\d+(?:\.\d+)?)\s*([^\d\s+-]\S*)?', label)
+        match = VALUE_LABEL.fullmatch(label)
         if not match:
             skipped[index] = label
             continue
@@ -876,7 +906,8 @@ def parse_values(labels):
     return values, units.pop() if units else '', skipped
 
 
-def write_values(raw_path, values_path, legend, palette_index=0, provenance=None):
+def write_values(raw_path, values_path, legend, palette_index=0, provenance=None,
+                 with_color=False):
     """
     Write a Float32 raster whose pixels are physical values, not palette indices.
 
@@ -884,64 +915,109 @@ def write_values(raw_path, values_path, legend, palette_index=0, provenance=None
     label becomes NaN, which is also the NoData value. The file has no colour
     table, because TIFF allows one only on integer pixels.
 
+    with_color puts red, green, blue, and alpha bands before the value band. A TIFF
+    has one data type for all bands, so the colours are Float32 too, still 0-255.
+    QGIS stretches Float32 colours by default, which changes them, so a .qml with
+    the same stem goes beside the file to turn that off.
+
     Args:
         raw_path (str): The palette-indexed GeoTIFF to convert.
         values_path (str): Where to write the values.
         legend (dict|list): The legend document.
         palette_index (int, optional): Which palette to use. Defaults to 0.
         provenance (dict, optional): Dataset metadata, e.g. PRODUCT.
+        with_color (bool, optional): Add the four colour bands and the .qml.
 
     Raises:
         ImportError: If GDAL is not installed.
         ValueError: If the raster is not single-band 8-bit, or the legend cannot
             be converted. Nothing is written in either case.
+
+    Any failure during the write, Ctrl-C included, deletes the incomplete files.
     """
     try:
         import numpy
         from osgeo import gdal
     except ImportError as error:
-        raise ImportError("--values needs the GDAL Python bindings (osgeo) and "
-                          "numpy, which are not installed.") from error
+        raise ImportError("A values file needs the GDAL Python bindings (osgeo) "
+                          "and numpy, which are not installed.") from error
 
     gdal.UseExceptions()
 
-    _, labels = parse_palette(legend, palette_index)
+    colors, labels = parse_palette(legend, palette_index)
+    if min(colors) < 0 or max(colors) > 255:
+        raise ValueError(f"The legend has index values outside 0-255 "
+                         f"({min(colors)} to {max(colors)})")
     values, unit, skipped = parse_values(labels)
+    unlabelled = sorted(index for index, rgba in colors.items()
+                        if rgba[3] != 0 and index not in labels)
 
     lookup = numpy.full(256, numpy.nan, dtype=numpy.float32)
     for index, value in values.items():
         lookup[index] = value
 
+    # One 256-entry lookup per output band. The value band is always the last.
+    lookups = [lookup]
+    options = ['COMPRESS=DEFLATE', 'TILED=YES', 'BIGTIFF=IF_SAFER',
+               'NUM_THREADS=ALL_CPUS']
+    if with_color:
+        rgba = numpy.zeros((4, 256), dtype=numpy.float32)
+        for index, channels in colors.items():
+            rgba[:, index] = channels
+        lookups = [*rgba, lookup]
+        options += ['PHOTOMETRIC=RGB', 'ALPHA=YES', 'INTERLEAVE=BAND']
+
     source = gdal.Open(raw_path, gdal.GA_ReadOnly)
     source_band = source.GetRasterBand(1)
     if source.RasterCount != 1 or source_band.DataType != gdal.GDT_Byte:
-        raise ValueError("--values needs a single-band 8-bit (Byte) raster of "
+        raise ValueError("A values file needs a single-band 8-bit (Byte) raster of "
                          "palette indices")
 
     width, height = source.RasterXSize, source.RasterYSize
     try:
         dataset = gdal.GetDriverByName('GTiff').Create(
-            values_path, width, height, 1, gdal.GDT_Float32,
-            options=['COMPRESS=DEFLATE', 'TILED=YES', 'BIGTIFF=IF_SAFER'])
+            values_path, width, height, len(lookups), gdal.GDT_Float32,
+            options=options)
         dataset.SetGeoTransform(source.GetGeoTransform())
         dataset.SetProjection(source.GetProjection())
-        dataset.SetMetadata(dict(provenance or {}))
-        band = dataset.GetRasterBand(1)
-        band.SetNoDataValue(float('nan'))
-        band.SetUnitType(unit)
+        dataset.SetMetadata({**(provenance or {}),
+                             'LEGEND_PALETTE_INDEX': str(palette_index)})
+        bands = [dataset.GetRasterBand(n + 1) for n in range(len(lookups))]
+        bands[-1].SetNoDataValue(float('nan'))
+        bands[-1].SetUnitType(unit)
+        bands[-1].SetDescription(f'Value ({unit})' if unit else 'Value')
+        if with_color:
+            for band, name in zip(bands, ('Red', 'Green', 'Blue', 'Alpha')):
+                band.SetDescription(name)
 
         # In strips, because Float32 needs four times the memory of the source.
         for top in range(0, height, 1024):
             rows = min(1024, height - top)
-            band.WriteArray(lookup[source_band.ReadAsArray(0, top, width, rows)], 0, top)
+            indices = source_band.ReadAsArray(0, top, width, rows)
+            for band, table in zip(bands, lookups):
+                band.WriteArray(table[indices], 0, top)
 
-        band.FlushCache()
         dataset.FlushCache()
         band = None
+        bands = None
         dataset = None
-    except Exception:
-        if os.path.exists(values_path):
-            os.remove(values_path)
+
+        if with_color:
+            with open(f"{stem_of(values_path)}.qml", 'w', encoding='utf-8') as handle:
+                handle.write(
+                    "<!DOCTYPE qgis PUBLIC 'http://mrcc.com/qgis.dtd' 'SYSTEM'>\n"
+                    '<qgis version="3.0.0" styleCategories="Symbology">\n'
+                    '  <pipe>\n'
+                    '    <rasterrenderer type="multibandcolor" opacity="1" redBand="1" '
+                    'greenBand="2" blueBand="3" alphaBand="4"/>\n'
+                    '  </pipe>\n'
+                    '</qgis>\n'
+                )
+    except BaseException:
+        # BaseException, so that Ctrl-C cleans up too. Close the file first, because
+        # Windows does not delete an open file.
+        band = bands = dataset = None
+        remove_output(values_path, with_color)
         raise
 
     logging.info(f"Wrote physical values for {len(values)} index value(s) to "
@@ -950,6 +1026,9 @@ def write_values(raw_path, values_path, legend, palette_index=0, provenance=None
         names = ', '.join(sorted(set(skipped.values())))
         logging.warning(f"{len(skipped)} label(s) are not a single number and became "
                         f"NoData: {names} (index {_summarize_indices(sorted(skipped))})")
+    if unlabelled:
+        logging.warning(f"{len(unlabelled)} visible index value(s) have no label and "
+                        f"became NoData (index {_summarize_indices(unlabelled)})")
 
 
 def _summarize_indices(indices):
@@ -1093,7 +1172,7 @@ Examples:
   # Download only, no GDAL needed
   %(prog)s --product C39-0x03EA-0 --projection Standard-Mercator --no-color
 
-  # Re-colour an earlier download without fetching anything
+  # Use a saved legend. The GeoTIFF is still downloaded
   %(prog)s --product C39-0x03EA-0 --projection Standard-Mercator \\
       --legend saved_legend.json --palette 1
 
@@ -1139,13 +1218,18 @@ Exit codes:
     parser.add_argument('--color-output', metavar='PATH',
                         help='coloured GeoTIFF path (default: <stem>_color.tif)')
     parser.add_argument('--no-color', action='store_true',
-                        help='skip the coloured copy. GDAL is then not needed')
+                        help='skip the coloured copy. GDAL is then not needed, unless '
+                             '--values or --color-values is used')
     parser.add_argument('--values', action='store_true',
                         help='also write <stem>_values.tif, a Float32 raster of '
                              'physical values (dBZ, inches, ...) instead of palette '
                              'indices. Needs GDAL and a legend with numeric labels')
+    parser.add_argument('--color-values', action='store_true',
+                        help='also write <stem>_color_values.tif, with the legend '
+                             'colours in bands 1-4 and the physical values in band 5, '
+                             'and a .qml style for QGIS. Same needs as --values')
     parser.add_argument('--palette', type=int, default=0, metavar='N',
-                        help='which palette to embed when a legend holds several, '
+                        help='which palette to use when a legend holds several, '
                              'as Mask1-Mercator radar does with rain/mixed/snow '
                              '(default: 0)')
     parser.add_argument('--legend', metavar='PATH',
@@ -1222,8 +1306,20 @@ def main():
         parent = os.path.dirname(os.path.abspath(output))
         os.makedirs(parent, exist_ok=True)
 
+        color_output = args.color_output or f"{stem}_color.tif"
+        wanted = [(f"{stem}_{suffix}.tif", with_color) for suffix, with_color, enabled in (
+            ('values', False, args.values),
+            ('color_values', True, args.color_values)) if enabled]
+
         data = get_geotiff(args.product, args.projection, timestamp, key, secret,
                            base_url)
+        # Files from an earlier run do not match the new download. Delete the ones this
+        # run replaces now, so that a later failure cannot leave them beside it.
+        if not args.no_color:
+            remove_output(color_output, args.qml)
+        for values_output, with_color in wanted:
+            remove_output(values_output, with_color)
+
         with open(output, 'wb') as handle:
             handle.write(data)
         logging.info(f"Saved {output} ({len(data)} bytes)")
@@ -1234,27 +1330,27 @@ def main():
         legend = None
         source_url = None
 
-        if args.legend:
-            with open(args.legend) as handle:
-                legend = json.load(handle)
-            source_url = os.path.abspath(args.legend)
-            logging.info(f"Using local legend {args.legend}")
-            say(f"Legend          : {args.legend} (local)")
-            if args.save_legend:
-                with open(args.save_legend, 'w') as handle:
-                    json.dump(legend, handle, indent=2)
-                say(f"Legend saved    : {args.save_legend}")
-        else:
-            try:
+        try:
+            if args.legend:
+                with open(args.legend) as handle:
+                    legend = json.load(handle)
+                source_url = os.path.abspath(args.legend)
+                logging.info(f"Using local legend {args.legend}")
+                say(f"Legend          : {args.legend} (local)")
+                if args.save_legend:
+                    with open(args.save_legend, 'w') as handle:
+                        json.dump(legend, handle, indent=2)
+                    say(f"Legend saved    : {args.save_legend}")
+            else:
                 legend, source_url = get_legend(args.product, args.projection)
                 legend_path = args.save_legend or f"{stem}_legend.json"
                 with open(legend_path, 'w') as handle:
                     json.dump(legend, handle, indent=2)
                 say(f"Legend          : {legend_path}")
-            except Exception as error:
-                logging.error(f"Legend fetch failed: {error}")
-                print("Legend          : FAILED, see the log", file=sys.stderr)
-                partial = True
+        except Exception as error:
+            logging.error(f"Legend failed: {error}")
+            print("Legend          : FAILED, see the log", file=sys.stderr)
+            partial = True
 
         provenance = {
             'PRODUCT': args.product,
@@ -1268,10 +1364,9 @@ def main():
             logging.info("Skipping the coloured copy (--no-color)")
         elif legend is None:
             logging.error("No legend, so no coloured copy. Fix the legend first, "
-                          "then re-run with --legend to colour without refetching.")
+                          "then re-run. --legend reads it from a local file.")
             partial = True
         else:
-            color_output = args.color_output or f"{stem}_color.tif"
             try:
                 write_colored(output, color_output, legend, args.palette,
                               provenance)
@@ -1282,21 +1377,21 @@ def main():
                     qml_path = f"{stem_of(color_output)}.qml"
                     write_qml(colors, labels, qml_path)
                     say(f"QGIS style      : {qml_path}")
-            except (ImportError, ValueError, RuntimeError) as error:
+            except Exception as error:
                 logging.error(f"Colouring failed: {error}")
                 print(f"Coloured GeoTIFF: FAILED — {error}", file=sys.stderr)
                 partial = True
 
         # ---- Values --------------------------------------------------------
-        if args.values and legend is None:
-            logging.error("No legend, so no values file.")
-        elif args.values:
-            values_output = f"{stem}_values.tif"
+        for values_output, with_color in wanted:
             try:
-                write_values(output, values_output, legend, args.palette, provenance)
+                if legend is None:
+                    raise ValueError("no legend, so no values")
+                write_values(output, values_output, legend, args.palette, provenance,
+                             with_color)
                 say(f"Values GeoTIFF  : {values_output}")
-            except (ImportError, ValueError, RuntimeError) as error:
-                logging.error(f"Writing values failed: {error}")
+            except Exception as error:
+                logging.error(f"Writing {values_output} failed: {error}")
                 print(f"Values GeoTIFF  : FAILED — {error}", file=sys.stderr)
                 partial = True
 
