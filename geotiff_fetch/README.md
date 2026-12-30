@@ -19,7 +19,7 @@ closes that gap in one command.
 
 | File | Purpose |
 |---|---|
-| `baron_geotiff.py` | The tool: fetch → legend → coloured copy |
+| `baron_geotiff.py` | The tool: fetch → legend → coloured copy, and optionally physical values |
 | `selftest.py` | Offline test harness for the legend parsing and palette embedding. No network, no credentials |
 | `env.example` | Credential template. Copy to `.env` |
 
@@ -27,8 +27,8 @@ closes that gap in one command.
 
 - Python 3.9+
 - `requests` and `tenacity` — for fetching
-- `GDAL` (osgeo bindings) and `numpy` — for the coloured copy only. Imported lazily, so
-  `--no-color` works on a machine without GDAL.
+- `GDAL` (osgeo bindings) and `numpy` — for the coloured copy and `--values` only. Imported
+  lazily, so `--no-color` works on a machine without GDAL.
 
 ## Credentials
 
@@ -120,6 +120,24 @@ $ gdalinfo -checksum radar_color.tif | grep Checksum
 Transparent indices are **not** remapped to a NoData value. That is a common shortcut and it
 destroys the very index values a point query needs.
 
+## Physical values
+
+The raw and coloured files hold palette indices. Add `--values` to also write
+`<stem>_values.tif`, whose pixels are the physical values, so a query returns 43.5 dBZ
+rather than index 153:
+
+```bash
+python3 baron_geotiff.py --product north-american-radar --output radar.tif --values
+```
+
+- Each index becomes the number in its legend label. The band is Float32 and records the unit.
+- An index without a number becomes NoData (`NaN`). That includes text labels such as `Trace`
+  in the precipitation products; the log names them.
+- The file has no palette, because a TIFF colour table needs integer pixels. Use the coloured
+  copy for display and the values file for queries.
+- The legend needs numeric labels. A satellite legend, where every label is `Undefined`, gives
+  an error and exit code 2.
+
 ## Arguments
 
 ### Product
@@ -150,6 +168,7 @@ asked for.
 | `--color-output PATH` | `<stem>_color.tif` | The coloured copy |
 | `--save-legend PATH` | `<stem>_legend.json` | The legend document |
 | `--no-color` | off | Skip the coloured copy. GDAL is then not needed |
+| `--values` | off | Also write `<stem>_values.tif`, a Float32 raster of physical values. Needs GDAL |
 | `--qml` | off | Also write a QGIS `.qml` style sidecar |
 
 `<stem>` is `--output` without its `.tif` extension, so `--output` alone relocates the whole
@@ -160,7 +179,7 @@ set.
 | Argument | Default | Meaning |
 |---|---|---|
 | `--legend PATH` | — | Read the legend from a local JSON file instead of the CDN |
-| `--palette N` | `0` | Which palette to embed when a legend holds several |
+| `--palette N` | `0` | Which palette to use when a legend holds several |
 
 ### Plumbing
 
@@ -237,7 +256,8 @@ Offline, no credentials, no network. It builds a synthetic palette-indexed GeoTI
 synthetic legends, then drives the real code against them: both legend shapes, alpha in the
 last two hex digits, `Undefined` exclusion, multi-palette selection, malformed input, the
 colour table and mask reaching the file, pixel identity, the `VALUE_`/`ALPHA_` tags,
-`LEGEND_JSON` round-tripping, the non-Byte and multi-band guards, and the QML sidecar.
+`LEGEND_JSON` round-tripping, the non-Byte and multi-band guards, the physical values, and the
+QML sidecar.
 
 ## Exit codes
 
@@ -245,7 +265,7 @@ colour table and mask reaching the file, pixel identity, the `VALUE_`/`ALPHA_` t
 |---|---|
 | 0 | Success |
 | 1 | Fatal error, nothing downloaded |
-| 2 | The raw GeoTIFF was saved, but the legend or the coloured copy failed |
+| 2 | The raw GeoTIFF was saved, but the legend, the coloured copy, or the values file failed |
 
 Code 2 is the useful one: a missing GDAL, a legend 404, or a raster that is not 8-bit indexed
 all leave the download in place. Re-run with `--legend` against the saved legend to finish the
