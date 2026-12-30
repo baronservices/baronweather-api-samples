@@ -24,6 +24,8 @@ What it covers
                     provenance tags land on the dataset
   guards            a non-Byte raster is refused, and the useless partial copy is
                     cleaned up rather than left behind
+  values            --values writes each label's number as a Float32 pixel, NaN where
+                    there is none, and refuses legends it cannot convert
   qml               the sidecar lists labelled entries and skips "Undefined"
 
 Usage:
@@ -311,6 +313,58 @@ def test_write_colored_guards(workdir):
 
 
 # ============================================================================
+# Physical values
+# ============================================================================
+
+def test_write_values(workdir):
+    print('\nwrite_values')
+    import math
+
+    values, unit, skipped = bg.parse_values(
+        {1: 'Trace', 2: '-0.5 in', 3: '12', 4: '0.5 - 1 in', 5: '27.5 in'})
+    check('numbers read, sign and decimals kept',
+          values == {2: -0.5, 3: 12.0, 5: 27.5}, f'got {values}')
+    check('unit read from the labels', unit == 'in', f'got {unit}')
+    check('labels that are not one number are reported, not guessed',
+          skipped == {1: 'Trace', 4: '0.5 - 1 in'}, f'got {skipped}')
+
+    raw = build_indexed_tif(os.path.join(workdir, 'v.tif'))
+    out = os.path.join(workdir, 'v_values.tif')
+    bg.write_values(raw, out, CDN_LEGEND, provenance={'PRODUCT': 'x'})
+
+    source, dataset = gdal.Open(raw), gdal.Open(out)
+    band = dataset.GetRasterBand(1)
+    got = [[None if math.isnan(v) else v for v in row]
+           for row in band.ReadAsArray().tolist()]
+    check('pixels hold the physical values',
+          got == [[None, None, 0.5], [15, 35, 45], [0.5, None, 45]], f'got {got}')
+    check('band is Float32', band.DataType == gdal.GDT_Float32)
+    check('NoData is NaN', math.isnan(band.GetNoDataValue()))
+    check('unit recorded', band.GetUnitType() == 'dBZ', f'got {band.GetUnitType()}')
+    check('georeferencing copied',
+          dataset.GetGeoTransform() == source.GetGeoTransform()
+          and dataset.GetProjection() == source.GetProjection())
+    check('provenance recorded', dataset.GetMetadataItem('PRODUCT') == 'x')
+    source = dataset = band = None
+
+    mixed = {'palettes': [{'entries': [{'color': '#000000ff', 'value': '1 in'},
+                                       {'color': '#000000ff', 'value': '1 mm'}]}]}
+    float_raw = build_indexed_tif(os.path.join(workdir, 'vf.tif'),
+                                  datatype=gdal.GDT_Float32)
+    refused = os.path.join(workdir, 'refused.tif')
+    for label, source_path, legend, palette in [
+        ('a legend with no numeric labels', raw, CDN_LEGEND, 1),
+        ('mixed units', raw, mixed, 0),
+        ('a non-Byte raster', float_raw, CDN_LEGEND, 0),
+    ]:
+        try:
+            bg.write_values(source_path, refused, legend, palette)
+            check(f'refuses {label}', False, 'no exception raised')
+        except ValueError:
+            check(f'refuses {label}', not os.path.exists(refused))
+
+
+# ============================================================================
 # QML sidecar
 # ============================================================================
 
@@ -350,6 +404,7 @@ def main():
         test_parse_palette()
         test_write_colored(workdir)
         test_write_colored_guards(workdir)
+        test_write_values(workdir)
         test_write_qml(workdir)
     finally:
         if args.keep:
